@@ -48,6 +48,7 @@ import org.apache.druid.sql.calcite.planner.Calcites;
 
 import javax.annotation.Nonnull;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Utility functions for working with {@link RowSignature}.
@@ -131,12 +132,37 @@ public class RowSignatures
       boolean typecastTimeColumn
   )
   {
+    return toRelDataType(rowSignature, typeFactory, typecastTimeColumn, Set.of());
+  }
+
+  /**
+   * Like {@link #toRelDataType(RowSignature, RelDataTypeFactory)}, with the given LONG columns,
+   * which hold milliseconds since the epoch, as nullable TIMESTAMP.
+   */
+  public static RelDataType toRelDataType(
+      final RowSignature rowSignature,
+      final RelDataTypeFactory typeFactory,
+      final Set<String> timestampColumns
+  )
+  {
+    return toRelDataType(rowSignature, typeFactory, true, timestampColumns);
+  }
+
+  private static RelDataType toRelDataType(
+      final RowSignature rowSignature,
+      final RelDataTypeFactory typeFactory,
+      final boolean typecastTimeColumn,
+      final Set<String> timestampColumns
+  )
+  {
     final RelDataTypeFactory.Builder builder = typeFactory.builder();
     for (final String columnName : rowSignature.getColumnNames()) {
       final RelDataType type;
 
       if (typecastTimeColumn && ColumnHolder.TIME_COLUMN_NAME.equals(columnName)) {
         type = Calcites.createSqlType(typeFactory, SqlTypeName.TIMESTAMP);
+      } else if (timestampColumns.contains(columnName)) {
+        type = Calcites.createSqlTypeWithNullability(typeFactory, SqlTypeName.TIMESTAMP, true);
       } else {
         final ColumnType columnType =
             rowSignature.getColumnType(columnName)

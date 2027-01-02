@@ -33,5 +33,13 @@ public enum SystemTableTargetNodes
    * Only the current leader among the services with the table's single node role serves the table, such as
    * {@code sys.tasks} on the leader Overlord. Standby services don't own the table's state.
    */
-  LEADER_ONLY
+  LEADER_ONLY,
+
+  /**
+   * Any one of the services with the table's single node role serves the whole table,
+   * because every one of them reads the same shared state, such as {@code sys.unused_segments} from the metadata store.
+   * The Broker picks one at random,
+   * and tries another once if the one it picked can't be reached before it returns any row.
+   */
+  ANY_NODE
 }

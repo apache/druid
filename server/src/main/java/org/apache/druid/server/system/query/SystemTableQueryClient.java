@@ -29,7 +29,9 @@ import org.apache.druid.client.DirectDruidClientFactory;
 import org.apache.druid.client.DruidServer;
 import org.apache.druid.discovery.DiscoveryDruidNode;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.guice.annotations.Client;
 import org.apache.druid.guice.annotations.Self;
+import org.apache.druid.guice.http.DruidHttpClientConfig;
 import org.apache.druid.java.util.common.JodaUtils;
 import org.apache.druid.java.util.common.guava.BaseSequence;
 import org.apache.druid.java.util.common.guava.LazySequence;
@@ -37,11 +39,13 @@ import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.java.util.common.guava.Yielder;
 import org.apache.druid.java.util.common.guava.Yielders;
+import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.InlineDataSource;
 import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.QueryContextBuilder;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.QueryInterruptedException;
 import org.apache.druid.query.QueryPlus;
@@ -65,12 +69,15 @@ import org.apache.druid.query.filter.OrDimFilter;
 import org.apache.druid.query.filter.RangeFilter;
 import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.query.filter.TypedInFilter;
+import org.apache.druid.query.groupby.GroupByQuery;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.query.scan.ScanResultValue;
+import org.apache.druid.query.timeseries.TimeseriesQuery;
 import org.apache.druid.query.union.UnionQuery;
 import org.apache.druid.segment.Segment;
 import org.apache.druid.segment.SegmentWrangler;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.segment.filter.Filters;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.QueryScheduler;
 import org.apache.druid.server.SetAndVerifyContextQueryRunner;
@@ -78,6 +85,8 @@ import org.apache.druid.server.coordination.ServerType;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.system.table.SystemTableColumnSelection;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
+import org.apache.druid.server.system.table.SystemTableStringFilters;
+import org.apache.druid.server.system.table.SystemTableTargetNodes;
 import org.apache.druid.utils.CloseableUtils;
 
 import javax.annotation.Nullable;
@@ -88,7 +97,6 @@ import java.net.SocketException;
 import java.net.UnknownHostException;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -111,6 +119,25 @@ import java.util.function.Supplier;
 public class SystemTableQueryClient
 {
   private static final String SYSTEM_TABLE_TIER = "_system";
+  private static final Logger log = new Logger(SystemTableQueryClient.class);
+
+  /**
+   * Rows per batch of the scans of a {@link SystemTableDescriptor#isStreamable() streamable} table,
+   * on the service that serves it and on the Broker.
+   * A Scan returns a batch only once it is full,
+   * so small batches let rows reach the client soon after the service reads them.
+   */
+  static final int STREAMING_BATCH_SIZE = 512;
+
+  /**
+   * Most services that a query on a {@link SystemTableTargetNodes#ANY_NODE} table tries.
+   */
+  private static final int ANY_NODE_ATTEMPTS = 2;
+
+  /**
+   * Most values of the authorization column that a pushed-down limit may be checked against.
+   */
+  private static final int MAX_LIMIT_PUSHDOWN_AUTHORIZATION_VALUES = 1000;
 
   private final SystemTableNodeLocator nodeLocator;
   private final DirectDruidClientFactory directDruidClientFactory;
@@ -119,6 +146,7 @@ public class SystemTableQueryClient
   private final QueryRunnerFactoryConglomerate conglomerate;
   private final Map<String, SystemTableDescriptor> tableDescriptors;
   private final ServerConfig serverConfig;
+  private final DruidHttpClientConfig httpClientConfig;
   private final DruidNode selfNode;
 
   @Inject
@@ -130,6 +158,7 @@ public class SystemTableQueryClient
       final QueryRunnerFactoryConglomerate conglomerate,
       final Map<String, SystemTableDescriptor> tableDescriptors,
       final ServerConfig serverConfig,
+      @Client final DruidHttpClientConfig httpClientConfig,
       @Self final DruidNode selfNode
   )
   {
@@ -140,13 +169,17 @@ public class SystemTableQueryClient
     this.conglomerate = conglomerate;
     this.tableDescriptors = tableDescriptors;
     this.serverConfig = serverConfig;
+    this.httpClientConfig = httpClientConfig;
     this.selfNode = selfNode;
   }
 
   /**
-   * Replaces each system table in the query that has the cluster scope with the rows of the table that the caller may
-   * read. The rows are gathered from every service before this method returns. The returned closer cancels any node
-   * queries that are still running; the caller must close it once the resolved query is done.
+   * Replaces each system table in the query that has the cluster scope with the rows of the table that the caller may read.
+   * The rows are gathered from every service before this method returns,
+   * except those of a {@link SystemTableDescriptor#isStreamable() streamable} table that the query reads once,
+   * which are read while the resolved query runs.
+   * The returned closer cancels any node queries that are still running;
+   * the caller must close it once the resolved query is done.
    */
   public <T> ResolvedQuery<T> resolve(final Query<T> query)
   {
@@ -155,16 +188,36 @@ public class SystemTableQueryClient
         .withTimeoutAndMaxScatterGatherBytes(query, serverConfig);
     final NodeSequencesCloser nodeSequencesCloser = new NodeSequencesCloser(queryScheduler);
     try {
-      final DataSource resolvedDataSource = resolveDataSource(
-          limitedQuery.getDataSource(),
-          limitedQuery,
+      // Rows stream only into the top-level query, which the caller closes as soon as it stops reading.
+      // A subquery that stops reading early would hold its node scans open until the whole query ends.
+      final DataSource resolvedDataSource =
+          limitedQuery.getDataSource() instanceof SystemTableDataSource systemTableDataSource
+          ? resolveSystemTable(systemTableDataSource, limitedQuery, nodeSequencesCloser, true)
+          : resolveDataSource(limitedQuery.getDataSource(), limitedQuery, nodeSequencesCloser);
+      return new ResolvedQuery<>(
+          withStreamingBatchSize(limitedQuery.withDataSource(resolvedDataSource)),
           nodeSequencesCloser
       );
-      return new ResolvedQuery<>(limitedQuery.withDataSource(resolvedDataSource), nodeSequencesCloser);
     }
     catch (Throwable t) {
       throw CloseableUtils.closeAndWrapInCatch(t, nodeSequencesCloser);
     }
+  }
+
+  /**
+   * Returns a Scan over rows that stream from a service with batches of at most {@link #STREAMING_BATCH_SIZE} rows,
+   * so that it returns its rows as they arrive rather than once it has read a full batch of the default size.
+   */
+  @SuppressWarnings("unchecked")
+  private static <T> Query<T> withStreamingBatchSize(final Query<T> query)
+  {
+    if (query instanceof ScanQuery scanQuery
+        && scanQuery.getDataSource() instanceof InlineDataSource inlineDataSource
+        && !inlineDataSource.rowsAreArrayList()
+        && scanQuery.getBatchSize() > STREAMING_BATCH_SIZE) {
+      return (Query<T>) Druids.ScanQueryBuilder.copy(scanQuery).batchSize(STREAMING_BATCH_SIZE).build();
+    }
+    return query;
   }
 
   /**
@@ -184,19 +237,7 @@ public class SystemTableQueryClient
   )
   {
     if (dataSource instanceof SystemTableDataSource systemTableDataSource) {
-      if (systemTableDataSource.getScope() != SystemTableDataSource.Scope.CLUSTER) {
-        return systemTableDataSource;
-      }
-      final SystemTableDescriptor descriptor = tableDescriptors.get(systemTableDataSource.getTable());
-      if (descriptor != null && descriptor.isLocalOnly()) {
-        // This Broker serves the whole table, so read its own rows rather than gathering them from every service.
-        return systemTableDataSource.withScope(SystemTableDataSource.Scope.LOCAL);
-      }
-      return resolveSystemTableDataSource(
-          systemTableDataSource,
-          owningQuery,
-          nodeSequencesCloser
-      );
+      return resolveSystemTable(systemTableDataSource, owningQuery, nodeSequencesCloser, false);
     }
 
     final Query<?> childOwningQuery;
@@ -238,6 +279,29 @@ public class SystemTableQueryClient
   }
 
   /**
+   * Resolves a system table that the owning query reads.
+   *
+   * @param isTopLevel whether the owning query is the query being resolved, rather than one of its subqueries
+   */
+  private DataSource resolveSystemTable(
+      final SystemTableDataSource dataSource,
+      final Query<?> owningQuery,
+      final NodeSequencesCloser nodeSequencesCloser,
+      final boolean isTopLevel
+  )
+  {
+    if (dataSource.getScope() != SystemTableDataSource.Scope.CLUSTER) {
+      return dataSource;
+    }
+    final SystemTableDescriptor descriptor = tableDescriptors.get(dataSource.getTable());
+    if (descriptor != null && descriptor.isLocalOnly()) {
+      // This Broker serves the whole table, so read its own rows rather than gathering them from every service.
+      return dataSource.withScope(SystemTableDataSource.Scope.LOCAL);
+    }
+    return resolveSystemTableDataSource(dataSource, owningQuery, nodeSequencesCloser, isTopLevel);
+  }
+
+  /**
    * Returns the inner query with the outer query's deadline and scatter-gather limit, where they are tighter.
    */
   private static Query<?> withGuardrails(final Query<?> innerQuery, final Query<?> outerQuery)
@@ -255,7 +319,8 @@ public class SystemTableQueryClient
   private InlineDataSource resolveSystemTableDataSource(
       final SystemTableDataSource dataSource,
       final Query<?> owningQuery,
-      final NodeSequencesCloser nodeSequencesCloser
+      final NodeSequencesCloser nodeSequencesCloser,
+      final boolean isTopLevel
   )
   {
     final SystemTableDescriptor descriptor = tableDescriptors.get(dataSource.getTable());
@@ -275,17 +340,18 @@ public class SystemTableQueryClient
           dataSource.getTable()
       );
     }
-    final ScanQuery nodeQuery = makeNodeQuery(dataSource, descriptor, owningQuery);
-    final List<QueryRunner<ScanResultValue>> nodeRunners = makeNodeRunners(
-        nodeQuery,
-        descriptor,
-        nodeSequencesCloser
-    );
-    if (nodeRunners.isEmpty() && !descriptor.isEmptyDiscoveryAllowed()) {
+    final ScanQuery nodeQuery = makeNodeQuery(dataSource, descriptor, owningQuery, access);
+    final List<SystemTableNode> nodes = nodeLocator.locate(descriptor, nodeQuery);
+    if (nodes.isEmpty() && !descriptor.isEmptyDiscoveryAllowed()) {
       throw DruidException.forPersona(DruidException.Persona.OPERATOR)
                           .ofCategory(DruidException.Category.SERVICE_UNAVAILABLE)
                           .build("No node is available to serve system table[%s]", dataSource.getTable());
     }
+
+    final List<QueryRunner<ScanResultValue>> nodeRunners =
+        descriptor.getTargetNodes() == SystemTableTargetNodes.ANY_NODE && !nodes.isEmpty()
+        ? List.of(makeAnyNodeRunner(nodeQuery, nodes, nodeSequencesCloser))
+        : makeNodeRunners(nodeQuery, descriptor, nodes, nodeSequencesCloser);
 
     final NodeSequenceCloser nodeSequenceCloser = new NodeSequenceCloser();
     nodeSequencesCloser.add(nodeSequenceCloser);
@@ -299,6 +365,14 @@ public class SystemTableQueryClient
         descriptor.getRowSignature(),
         nodeSequenceCloser
     );
+    if (isTopLevel && descriptor.isStreamable() && readsRowsOnce(dataSource, owningQuery)) {
+      // The query reads the rows once, as they arrive, so stream them into it rather than holding them all.
+      // Their iterable can be read only once, and the query's closer closes the node scans if it stops reading early.
+      return InlineDataSource.fromIterable(
+          access.apply(nodeRows, descriptor.getRowSignature()),
+          descriptor.getRowSignature()
+      );
+    }
     // Collect the rows into a list: an inline datasource backed by a list can be read more than once, and window
     // queries can read it as RowsAndColumns. The node scans' scatter-gather limit bounds the rows held here, per
     // table, and the Broker's own rows aren't counted against it.
@@ -307,24 +381,114 @@ public class SystemTableQueryClient
     return InlineDataSource.fromIterable(rows, descriptor.getRowSignature());
   }
 
+  /**
+   * Whether the owning query reads the table's rows only once, in order, so they can stream into it:
+   * a Scan, a timeseries query, or a GROUP BY query without subtotals, directly over the table.
+   * Other queries, such as TopN queries, joins and window queries, may read their rows more than once or as a list.
+   */
+  private static boolean readsRowsOnce(final SystemTableDataSource dataSource, final Query<?> owningQuery)
+  {
+    if (!owningQuery.getDataSource().equals(dataSource)) {
+      return false;
+    }
+    return owningQuery instanceof ScanQuery
+           || owningQuery instanceof TimeseriesQuery
+           || (owningQuery instanceof GroupByQuery groupByQuery && groupByQuery.getSubtotalsSpec() == null);
+  }
+
   private ScanQuery makeNodeQuery(
       final SystemTableDataSource dataSource,
       final SystemTableDescriptor descriptor,
-      final Query<?> owningQuery
+      final Query<?> owningQuery,
+      final SystemTableAccess access
   )
   {
     // The node endpoint always returns plain ScanResultValue objects. bySegment belongs to the user-facing query and
     // would make DirectDruidClient deserialize this private transport using an incompatible result type.
-    return Druids.newScanQueryBuilder()
-                 .dataSource(dataSource)
-                 .eternityInterval()
-                 .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
-                 .limit(Long.MAX_VALUE)
-                 .filters(getNodeScanFilter(dataSource, descriptor, owningQuery))
-                 .columns(getNodeScanColumns(dataSource, descriptor, owningQuery))
-                 .context(owningQuery.withOverriddenContext(makeNodeContextOverrides(descriptor, owningQuery))
-                                     .getContext())
-                 .build();
+    final DimFilter nodeFilter = getNodeScanFilter(dataSource, descriptor, owningQuery);
+    final Druids.ScanQueryBuilder builder =
+        Druids.newScanQueryBuilder()
+              .dataSource(dataSource)
+              .eternityInterval()
+              .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+              .limit(getNodeLimit(dataSource, nodeFilter, descriptor, owningQuery, access))
+              .filters(nodeFilter)
+              .columns(getNodeScanColumns(dataSource, descriptor, owningQuery))
+              .context(owningQuery.withOverriddenContext(makeNodeContextOverrides(descriptor, owningQuery))
+                                  .getContext());
+    if (descriptor.isStreamable()) {
+      builder.batchSize(STREAMING_BATCH_SIZE);
+    }
+    // The service that runs the Scan derives the row limit its provider may stop at from the Scan's limit.
+    return builder.build();
+  }
+
+  /**
+   * Returns the most rows the node Scan needs to return, or {@link Long#MAX_VALUE} for every row.
+   * A limited Scan over a {@link SystemTableDescriptor#isStreamable() streamable} table, without an ordering,
+   * needs only its limit plus its offset in rows, as long as every row the node Scan returns reaches it:
+   * when the node Scan has the Scan's whole filter, and the caller may read every row the filter matches.
+   * Otherwise the Broker drops some returned rows, so the node Scan must return them all;
+   * the Broker still stops reading them once the Scan has its rows.
+   */
+  private static long getNodeLimit(
+      final SystemTableDataSource dataSource,
+      @Nullable final DimFilter nodeFilter,
+      final SystemTableDescriptor descriptor,
+      final Query<?> owningQuery,
+      final SystemTableAccess access
+  )
+  {
+    if (!descriptor.isStreamable()
+        || !dataSource.equals(owningQuery.getDataSource())
+        || !(owningQuery instanceof ScanQuery scanQuery)
+        || !scanQuery.isLimited()
+        || !scanQuery.getOrderBys().isEmpty()) {
+      return Long.MAX_VALUE;
+    }
+    final List<DimFilter> nodeConjuncts = getConjuncts(nodeFilter);
+    if (getConjuncts(scanQuery.getFilter()).size() != nodeConjuncts.size()
+        || !allowsEveryRow(nodeConjuncts, descriptor, access)) {
+      return Long.MAX_VALUE;
+    }
+    final long limit = scanQuery.getScanRowsLimit() + scanQuery.getScanRowsOffset();
+    // A sum that overflows means no useful limit.
+    return limit <= 0 ? Long.MAX_VALUE : limit;
+  }
+
+  /**
+   * Whether the caller may read every row that matches all the given filters.
+   * That holds when the caller may read every row,
+   * or when the table's access reads one column and the filters require it to equal one of a few values,
+   * each of which the access allows.
+   */
+  private static boolean allowsEveryRow(
+      final List<DimFilter> filters,
+      final SystemTableDescriptor descriptor,
+      final SystemTableAccess access
+  )
+  {
+    if (access.rowPredicate() == null) {
+      return true;
+    }
+    if (descriptor.getAuthorizationColumns().size() != 1) {
+      return false;
+    }
+    final String column = Iterables.getOnlyElement(descriptor.getAuthorizationColumns());
+    final Set<String> values =
+        SystemTableStringFilters.getStringValues(filters.stream().map(Filters::toFilter).toList()).get(column);
+    if (values == null || values.size() > MAX_LIMIT_PUSHDOWN_AUTHORIZATION_VALUES) {
+      return false;
+    }
+    final int columnNumber = descriptor.getRowSignature().indexOf(column);
+    for (final String value : values) {
+      final Object[] row = new Object[descriptor.getRowSignature().size()];
+      row[columnNumber] = value;
+      if (!access.rowPredicate().test(row)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private Map<String, Object> makeNodeContextOverrides(
@@ -332,31 +496,33 @@ public class SystemTableQueryClient
       final Query<?> owningQuery
   )
   {
-    final Map<String, Object> overrides = new HashMap<>(
-        QueryContext.ofMap(
-            QueryContextParameters.QUERY_FAIL_TIME,
-            getNodeFailTime(owningQuery),
-            QueryContextParameters.BY_SEGMENT,
-            false
-        )
-    );
-    if (descriptor.hasRowLevelAuthorization()) {
-      // The node scans read rows the caller may not see, so a limit the caller lowered must not report their bytes.
-      overrides.putAll(
-          QueryContext.ofMap(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, serverConfig.getMaxScatterGatherBytes())
+    final QueryContextBuilder overrides =
+        QueryContext.builder()
+                    .put(QueryContextParameters.QUERY_FAIL_TIME, getNodeFailTime(owningQuery))
+                    .put(QueryContextParameters.BY_SEGMENT, false);
+    if (descriptor.isStreamable()) {
+      // Let a slow reader slow the service down, rather than queue the table's rows on this Broker.
+      overrides.put(
+          QueryContextParameters.MAX_QUEUED_BYTES,
+          owningQuery.context().getMaxQueuedBytes(httpClientConfig.getMaxQueuedBytes())
       );
     }
-    return overrides;
+    if (descriptor.hasRowLevelAuthorization()) {
+      // The node scans read rows the caller may not see, so a limit the caller lowered must not report their bytes.
+      overrides.put(QueryContextParameters.MAX_SCATTER_GATHER_BYTES, serverConfig.getMaxScatterGatherBytes());
+    }
+    return overrides.toMap();
   }
 
   private List<QueryRunner<ScanResultValue>> makeNodeRunners(
       final ScanQuery nodeQuery,
       final SystemTableDescriptor descriptor,
+      final List<SystemTableNode> nodes,
       final NodeSequencesCloser nodeSequencesCloser
   )
   {
     final List<QueryRunner<ScanResultValue>> nodeRunners = new ArrayList<>();
-    for (final SystemTableNode node : nodeLocator.locate(descriptor, nodeQuery)) {
+    for (final SystemTableNode node : nodes) {
       nodeRunners.add(
           (queryPlus, responseContext) -> recoverNodeFailure(
               () -> runNodeQuery(nodeQuery, node, nodeSequencesCloser, queryPlus, responseContext),
@@ -395,9 +561,10 @@ public class SystemTableQueryClient
       // a walker, so the node scan doesn't take a second scheduler lane besides the query's own.
       final SystemTableDataSource localDataSource =
           ((SystemTableDataSource) subNativeQuery.getDataSource()).withAccess(SystemTableAccess.ALL_ROWS);
-      final ScanQuery localQuery = subNativeQuery.withDataSource(localDataSource);
+      // Derive the row limit the provider may stop at from the Scan's limit, as the other services do.
+      final ScanQuery localQuery = SystemTableQuerySegmentWalker.withRowLimit(subNativeQuery.withDataSource(localDataSource));
       final Segment segment = Iterables.getOnlyElement(
-          segmentWrangler.getSegmentsForIntervals(localDataSource, localQuery.getIntervals())
+          segmentWrangler.getSegmentsForIntervals(localQuery.getDataSource(), localQuery.getIntervals())
       );
       final QueryRunnerFactory<ScanResultValue, ScanQuery> factory = conglomerate.findFactory(localQuery);
       // The Scan runner reads the deadline from the response context, and has none without it.
@@ -411,6 +578,112 @@ public class SystemTableQueryClient
         directDruidClientFactory.makeDirectClient(toDruidServer(node.getDiscoveryNode()));
     nodeSequencesCloser.addQueryId(nodeQueryId);
     return nodeRunner.run(queryPlus.withQuery(subNativeQuery), responseContext);
+  }
+
+  /**
+   * Returns a runner that reads the table from the first of the given services, each of which serves the whole table.
+   * If that service can't be reached before it returns its first batch of rows, it reads from the next one instead,
+   * up to {@link #ANY_NODE_ATTEMPTS} services.
+   * A failure after the first batch fails the query, since retrying would return the earlier rows again.
+   */
+  private QueryRunner<ScanResultValue> makeAnyNodeRunner(
+      final ScanQuery nodeQuery,
+      final List<SystemTableNode> nodes,
+      final NodeSequencesCloser nodeSequencesCloser
+  )
+  {
+    final int attempts = Math.min(ANY_NODE_ATTEMPTS, nodes.size());
+    return (queryPlus, responseContext) -> new LazySequence<>(() -> {
+      Exception previousFailure = null;
+      for (int attempt = 0; ; attempt++) {
+        final SystemTableNode node = nodes.get(attempt);
+        final Yielder<ScanResultValue> yielder;
+        try {
+          // Reading the first batch waits for the service's response, so a service that can't be reached fails here.
+          yielder = Yielders.each(runNodeQuery(nodeQuery, node, nodeSequencesCloser, queryPlus, responseContext));
+        }
+        catch (Exception e) {
+          if (previousFailure != null) {
+            e.addSuppressed(previousFailure);
+          }
+          // A query that was closed meanwhile can fail like an unreachable service, so don't retry it.
+          if (attempt + 1 >= attempts || !isNodeAvailabilityFailure(e) || nodeSequencesCloser.isClosed()) {
+            throw propagate(e);
+          }
+          previousFailure = e;
+          log.warn(
+              e,
+              "Could not reach service[%s] for system table[%s]; trying another.",
+              node.getDiscoveryNode().getDruidNode().getHostAndPortToUse(),
+              ((SystemTableDataSource) nodeQuery.getDataSource()).getTable()
+          );
+          continue;
+        }
+        return yielderSequence(yielder);
+      }
+    });
+  }
+
+  /**
+   * Returns a sequence of the values of a yielder that has read its first value, which can be read once.
+   */
+  private static <T> Sequence<T> yielderSequence(final Yielder<T> firstYielder)
+  {
+    return new BaseSequence<>(
+        new BaseSequence.IteratorMaker<T, YielderIterator<T>>()
+        {
+          @Override
+          public YielderIterator<T> make()
+          {
+            return new YielderIterator<>(firstYielder);
+          }
+
+          @Override
+          public void cleanup(final YielderIterator<T> iterator)
+          {
+            CloseableUtils.closeAndWrapExceptions(iterator);
+          }
+        }
+    );
+  }
+
+  private static class YielderIterator<T> implements Iterator<T>, Closeable
+  {
+    @Nullable
+    private Yielder<T> yielder;
+
+    private YielderIterator(final Yielder<T> yielder)
+    {
+      this.yielder = yielder;
+    }
+
+    @Override
+    public boolean hasNext()
+    {
+      return yielder != null && !yielder.isDone();
+    }
+
+    @Override
+    public T next()
+    {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+      final Yielder<T> currentYielder = Preconditions.checkNotNull(yielder);
+      final T value = currentYielder.get();
+      yielder = currentYielder.next(null);
+      return value;
+    }
+
+    @Override
+    public void close() throws IOException
+    {
+      final Yielder<T> currentYielder = yielder;
+      yielder = null;
+      if (currentYielder != null) {
+        currentYielder.close();
+      }
+    }
   }
 
   /**
@@ -742,6 +1015,11 @@ public class SystemTableQueryClient
       this.queryScheduler = queryScheduler;
     }
 
+    synchronized boolean isClosed()
+    {
+      return closed;
+    }
+
     synchronized void addQueryId(final String nodeQueryId)
     {
       if (closed) {
@@ -936,16 +1214,13 @@ public class SystemTableQueryClient
   )
   {
     // A filter on a join or another composite datasource can't be attributed to one of its system tables.
-    if (!dataSource.equals(query.getDataSource()) || query.getFilter() == null) {
+    if (!dataSource.equals(query.getDataSource())) {
       return null;
     }
 
-    final List<DimFilter> conjuncts = query.getFilter() instanceof AndDimFilter andFilter
-                                      ? andFilter.getFields()
-                                      : List.of(query.getFilter());
     final RowSignature tableSignature = descriptor.getRowSignature();
     final List<DimFilter> nodeConjuncts = new ArrayList<>();
-    for (final DimFilter conjunct : conjuncts) {
+    for (final DimFilter conjunct : getConjuncts(query.getFilter())) {
       final Set<String> requiredColumns = conjunct.getRequiredColumns();
       if (requiredColumns.stream().allMatch(tableSignature::contains)
           && requiredColumns.stream().noneMatch(query.getVirtualColumns()::exists)
@@ -957,6 +1232,17 @@ public class SystemTableQueryClient
       return null;
     }
     return nodeConjuncts.size() == 1 ? nodeConjuncts.getFirst() : new AndDimFilter(nodeConjuncts);
+  }
+
+  /**
+   * Returns the filters that a filter requires all of, or none if there is no filter.
+   */
+  private static List<DimFilter> getConjuncts(@Nullable final DimFilter filter)
+  {
+    if (filter == null) {
+      return List.of();
+    }
+    return filter instanceof AndDimFilter andFilter ? andFilter.getFields() : List.of(filter);
   }
 
   /**

@@ -35,6 +35,7 @@ import org.apache.druid.server.system.table.SupervisorTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableDataProvider;
 import org.apache.druid.server.system.table.SystemTableDescriptor;
 import org.apache.druid.server.system.table.SystemTableSegmentWrangler;
+import org.apache.druid.server.system.table.segment.UnusedSegmentsTableDescriptor;
 import org.apache.druid.server.system.table.task.TaskTableDescriptor;
 
 import java.util.Properties;
@@ -87,6 +88,9 @@ public class SystemTableModule implements Module
                     .toInstance(new SupervisorTableDescriptor());
     descriptorBinder.addBinding(TaskTableDescriptor.TABLE_NAME)
                     .toInstance(new TaskTableDescriptor());
+    // Only Coordinators bind the provider of sys.unused_segments, which reads the metadata store.
+    descriptorBinder.addBinding(UnusedSegmentsTableDescriptor.TABLE_NAME)
+                    .toInstance(new UnusedSegmentsTableDescriptor());
     final MapBinder<String, SystemTableDataProvider> dataProviderBinder =
         MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class);
     dataProviderBinder.addBinding(ServerPropertiesTableDescriptor.TABLE_NAME)

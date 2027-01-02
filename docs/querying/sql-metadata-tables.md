@@ -182,6 +182,7 @@ execution:
 - [`sys.supervisors`](#supervisors-table)
 - [`sys.query_context_parameters`](#query_context_parameters-table)
 - [`sys.server_properties`](#server_properties-table)
+- [`sys.unused_segments`](#unused_segments-table), which supports only native query execution
 
 The parameter defaults to `false`. During a rolling upgrade, leave the server property and the parameter disabled
 until all services have been upgraded. After the upgrade, you can enable it by query or set
@@ -268,6 +269,58 @@ or if you want to retrieve segment that was compacted only by a particular compa
 
 ```sql
 SELECT * FROM sys.segments WHERE is_active = 1 AND last_compaction_state = 'CompactionState{partitionsSpec=DynamicPartitionsSpec{maxRowsPerSegment=5000000, maxTotalRows=9223372036854775807}, indexSpec={bitmap={type=roaring}, dimensionCompression=lz4, metricCompression=lz4, longEncoding=longs, segmentLoader=null}}'
+```
+
+### UNUSED_SEGMENTS table
+
+The `unused_segments` table lists the segments that are marked unused in the metadata store, across all datasources.
+Unused segments aren't loaded by any server, so `sys.segments` doesn't list them; they stay in the metadata store and deep storage until a [kill task](../data-management/delete.md#kill-task) deletes them.
+
+Each query reads the metadata store directly, through any one Coordinator.
+A query that only filters and limits the table returns its rows as the Coordinator reads them.
+A query with a `LIMIT` stops reading the metadata store once it has its rows.
+This table supports only [native query execution](#native-query-execution), so queries on it fail unless `druid.query.enableDruidEngineForSystemTables` is `true` on all services.
+The native SQL engine always plans it that way, even when the query context parameter `useDruidEngineForSystemTables` is `false`.
+A query can't combine it with system tables that only the Broker's SQL interpreter serves unless `useDruidEngineForSystemTables` is `true` and those tables support native query execution.
+
+Filters on `segment_id`, `datasource`, `version`, `start`, `end`, `created_date`, and `used_status_last_updated` are sent to the metadata store, so a query that filters on them reads only the matching segments.
+For `created_date` and `used_status_last_updated`, these are comparisons with a time, such as `used_status_last_updated >= CURRENT_TIMESTAMP - INTERVAL '1' DAY`.
+Prefer filtering on `datasource` and on `start` and `end`, which the metadata store indexes, or on `used_status_last_updated` to find recently unused segments.
+A query without such filters reads every unused segment in the metadata store, which can take long and hold a metadata store connection while it runs.
+
+|Column|Type|Notes|
+|------|-----|-----|
+|segment_id|VARCHAR|Unique segment identifier|
+|datasource|VARCHAR|Name of datasource|
+|start|VARCHAR|Interval start time (in ISO 8601 format)|
+|end|VARCHAR|Interval end time (in ISO 8601 format)|
+|version|VARCHAR|Version string of the segment|
+|partition_num|BIGINT|Partition number of the segment|
+|size|BIGINT|Size of segment in bytes|
+|num_rows|BIGINT|Number of rows in the segment, if the segment records it. Null otherwise.|
+|shard_spec|VARCHAR|JSON form of the segment `ShardSpec`, as stored in the metadata store|
+|dimensions|VARCHAR|JSON-serialized form of the segment dimensions|
+|metrics|VARCHAR|JSON-serialized form of the segment metrics|
+|projections|VARCHAR|JSON-serialized form of the segment projections|
+|last_compaction_state|VARCHAR|JSON form of the compaction task's config (compaction task which created this segment), as stored in the metadata store. May be null if segment was not created by compaction task.|
+|binary_version|BIGINT|Binary format version of the segment file, such as `9` or `10`. Null if unknown.|
+|created_date|TIMESTAMP|Time at which the segment was published to the metadata store|
+|used_status_last_updated|TIMESTAMP|Time at which the segment was last marked used or unused. May be null for segments that were marked unused before Druid recorded this time.|
+|upgraded_from_segment_id|VARCHAR|ID of the segment that this segment was upgraded from by a concurrent replace, if any|
+
+The metadata store can hold `shard_spec` and `last_compaction_state` without some default values that `sys.segments` shows, so don't compare their text between the two tables.
+
+Each row requires `READ` permission on the segment's datasource, as in `sys.segments`.
+
+Queries on this table can fail until every Coordinator runs a Druid version that serves it, so upgrade the Coordinators before you query it.
+
+For example, to list the segments of datasource "wikipedia" that were marked unused since the start of 2026, use the query:
+
+```sql
+SELECT segment_id, "start", "end", used_status_last_updated
+FROM sys.unused_segments
+WHERE datasource = 'wikipedia'
+AND used_status_last_updated >= TIMESTAMP '2026-01-01'
 ```
 
 ### SERVERS table

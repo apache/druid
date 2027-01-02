@@ -32,6 +32,7 @@ import com.google.inject.Module;
 import com.google.inject.Provider;
 import com.google.inject.Provides;
 import com.google.inject.TypeLiteral;
+import com.google.inject.multibindings.MapBinder;
 import com.google.inject.name.Names;
 import com.google.inject.util.Providers;
 import org.apache.druid.client.CoordinatorSegmentWatcherConfig;
@@ -120,6 +121,9 @@ import org.apache.druid.server.lookup.cache.LookupCoordinatorManagerConfig;
 import org.apache.druid.server.metrics.ServiceStatusMonitor;
 import org.apache.druid.server.router.TieredBrokerConfig;
 import org.apache.druid.server.system.module.SystemTableModule;
+import org.apache.druid.server.system.table.SystemTableDataProvider;
+import org.apache.druid.server.system.table.segment.UnusedSegmentsTableDataProvider;
+import org.apache.druid.server.system.table.segment.UnusedSegmentsTableDescriptor;
 import org.apache.druid.storage.local.LocalTmpStorageConfig;
 import org.eclipse.jetty.server.Server;
 import org.joda.time.Duration;
@@ -268,6 +272,12 @@ public class CliCoordinator extends ServerRunnable
             }
 
             binder.bind(LookupCoordinatorManager.class).in(LazySingleton.class);
+            if (SystemTableModule.isEnabled(properties)) {
+              MapBinder.newMapBinder(binder, String.class, SystemTableDataProvider.class)
+                       .addBinding(UnusedSegmentsTableDescriptor.TABLE_NAME)
+                       .to(UnusedSegmentsTableDataProvider.class)
+                       .in(LazySingleton.class);
+            }
             binder.bind(CloneStatusManager.class).in(LazySingleton.class);
 
             binder.bind(DruidCoordinator.class);

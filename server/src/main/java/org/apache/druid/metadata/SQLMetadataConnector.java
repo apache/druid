@@ -156,6 +156,46 @@ public abstract class SQLMetadataConnector implements MetadataStorageConnector
 
   public abstract String limitClause(int limit);
 
+  /**
+   * Returns the clause that limits the rows of a query that doesn't order them, to append after its {@code WHERE} clause.
+   * By default, it's {@link #limitClause(int)}.
+   */
+  public String unorderedLimitClause(final int limit)
+  {
+    return limitClause(limit);
+  }
+
+  /**
+   * Whether the metadata store compares the strings of a column exactly, as Druid does, apart from trailing spaces:
+   * whether two values that differ in any other character, such as in case or in punctuation, are never equal.
+   * Comparisons that also tell values apart by trailing spaces can be built with {@link #getCharLengthFunction()}.
+   * Returns false when the store can't tell, so callers must only rely on it to narrow what they read.
+   *
+   * @param tableName  name of the table, as configured
+   * @param columnName name of the column, as created
+   */
+  public boolean comparesColumnExactly(final String tableName, final String columnName)
+  {
+    return false;
+  }
+
+  /**
+   * Returns the SQL function that returns the length of a string in the units of {@link #getCharLength(String)}.
+   */
+  public String getCharLengthFunction()
+  {
+    return "CHAR_LENGTH";
+  }
+
+  /**
+   * Returns the length of a string as {@link #getCharLengthFunction()} computes it in the metadata store: by default,
+   * its number of code points.
+   */
+  public int getCharLength(final String value)
+  {
+    return value.codePointCount(0, value.length());
+  }
+
   public <T> T retryWithHandle(
       final HandleCallback<T> callback,
       final Predicate<Throwable> myShouldRetry

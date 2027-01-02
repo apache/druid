@@ -730,6 +730,10 @@ SCHEMA_NAME
 SCHEMA_OWNER
 SERVER_SEGMENTS
 SERVER_PROPERTIES
+UNUSED_SEGMENTS
+created_date
+upgraded_from_segment_id
+used_status_last_updated
 SMALLINT
 SQL_PATH
 STRING_AGG

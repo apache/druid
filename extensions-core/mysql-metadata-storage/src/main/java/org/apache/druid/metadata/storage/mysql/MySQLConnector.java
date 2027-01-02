@@ -202,6 +202,37 @@ public class MySQLConnector extends SQLMetadataConnector
     return String.format(Locale.ENGLISH, "LIMIT %d", limit);
   }
 
+  /**
+   * A MySQL column compares strings exactly, apart from trailing spaces under a {@code PAD SPACE} collation,
+   * when its collation is binary, such as {@code utf8mb4_bin}.
+   */
+  @Override
+  public boolean comparesColumnExactly(final String tableName, final String columnName)
+  {
+    try {
+      final String collation = getDBI().withHandle(
+          handle -> handle.createQuery(
+                              """
+                              SELECT COLLATION_NAME
+                              FROM INFORMATION_SCHEMA.COLUMNS
+                              WHERE TABLE_SCHEMA = DATABASE()
+                                AND TABLE_NAME = :tableName
+                                AND COLUMN_NAME = :columnName
+                              """
+                          )
+                          .bind("tableName", tableName)
+                          .bind("columnName", columnName)
+                          .map(StringMapper.FIRST)
+                          .first()
+      );
+      return collation != null && StringUtils.toLowerCase(collation).endsWith("_bin");
+    }
+    catch (RuntimeException e) {
+      log.warn(e, "Could not read the collation of column[%s] of table[%s]", columnName, tableName);
+      return false;
+    }
+  }
+
   @Override
   protected String getDropIndexStatement(String indexName, String tableName)
   {

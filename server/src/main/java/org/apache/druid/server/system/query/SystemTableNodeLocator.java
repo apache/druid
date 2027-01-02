@@ -38,10 +38,12 @@ import javax.annotation.Nullable;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
@@ -66,8 +68,11 @@ public class SystemTableNodeLocator
   }
 
   /**
-   * Returns the services to read the table from. For a {@link SystemTableTargetNodes#LEADER_ONLY} table, this is the
-   * current leader, located within the deadline of the given query.
+   * Returns the services to read the table from.
+   * For a {@link SystemTableTargetNodes#LEADER_ONLY} table, this is the current leader,
+   * located within the deadline of the given query.
+   * For a {@link SystemTableTargetNodes#ANY_NODE} table, these are all the services that serve it, in a random order,
+   * to be tried in that order.
    */
   List<SystemTableNode> locate(final SystemTableDescriptor descriptor, final Query<?> query)
   {
@@ -109,7 +114,12 @@ public class SystemTableNodeLocator
         ).addNodeRole(node.getNodeRole());
       }
     }
-    return new ArrayList<>(nodes.values());
+    final List<SystemTableNode> locatedNodes = new ArrayList<>(nodes.values());
+    if (descriptor.getTargetNodes() == SystemTableTargetNodes.ANY_NODE) {
+      // Any of them serves the whole table: spread queries across them by trying them in a random order.
+      Collections.shuffle(locatedNodes, ThreadLocalRandom.current());
+    }
+    return locatedNodes;
   }
 
   private URI findLeader(final NodeRole nodeRole, final Query<?> query)

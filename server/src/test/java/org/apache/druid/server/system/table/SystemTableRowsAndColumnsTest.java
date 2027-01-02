@@ -104,7 +104,8 @@ public class SystemTableRowsAndColumnsTest
         provider,
         SystemTableCursorFactoryTest.SIGNATURE,
         Set.of(),
-        SystemTableAccess.ALL_ROWS
+        SystemTableAccess.ALL_ROWS,
+        null
     );
 
     final List<Object> taskIds = readTaskIds(segment, null);
@@ -303,7 +304,8 @@ public class SystemTableRowsAndColumnsTest
         provider,
         SystemTableCursorFactoryTest.SIGNATURE,
         Set.of("datasource"),
-        access
+        access,
+        null
     );
   }
 }

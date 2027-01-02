@@ -29,6 +29,7 @@ import org.apache.druid.query.QuerySegmentWalker;
 import org.apache.druid.query.SegmentDescriptor;
 import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.query.planning.ExecutionVertex;
+import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.server.LocalQuerySegmentWalker;
 import org.apache.druid.server.SetAndVerifyContextQueryRunner;
 import org.apache.druid.server.initialization.ServerConfig;
@@ -95,7 +96,8 @@ public class SystemTableQuerySegmentWalker implements QuerySegmentWalker
     }
     // LocalQuerySegmentWalker doesn't apply the server's timeout and scatter-gather limits, unlike the walkers that
     // read segments, so apply them here.
-    return new SetAndVerifyContextQueryRunner<>(serverConfig, localWalker.getQueryRunnerForIntervals(query, intervals));
+    final QueryRunner<T> localRunner = localWalker.getQueryRunnerForIntervals(withRowLimit(query), intervals);
+    return new SetAndVerifyContextQueryRunner<>(serverConfig, localRunner);
   }
 
   @Override
@@ -107,6 +109,37 @@ public class SystemTableQuerySegmentWalker implements QuerySegmentWalker
                           .build("System tables can't be queried for specific segments");
     }
     return delegate.getQueryRunnerForSegments(query, specs);
+  }
+
+  /**
+   * Returns the query with the {@link SystemTableDataSource#getRowLimit() row limit} of the system table it reads,
+   * if the query is a Scan directly over the table.
+   * The limit of any other query doesn't bound the rows it reads.
+   */
+  @SuppressWarnings("unchecked")
+  private static <T> Query<T> withRowLimit(final Query<T> query)
+  {
+    return query instanceof ScanQuery scanQuery && query.getDataSource() instanceof SystemTableDataSource
+           ? (Query<T>) withRowLimit(scanQuery)
+           : query;
+  }
+
+  /**
+   * Returns a Scan directly over a system table with the table's row limit set to the most rows the Scan reads:
+   * its limit plus its offset.
+   * The table has no row limit when the Scan has no limit or sorts its rows.
+   */
+  static ScanQuery withRowLimit(final ScanQuery query)
+  {
+    Integer rowLimit = null;
+    if (query.isLimited() && query.getOrderBys().isEmpty()) {
+      final long limitPlusOffset = query.getScanRowsLimit() + query.getScanRowsOffset();
+      // A sum that overflows means no useful limit.
+      if (limitPlusOffset > 0 && limitPlusOffset <= Integer.MAX_VALUE) {
+        rowLimit = (int) limitPlusOffset;
+      }
+    }
+    return (ScanQuery) query.withDataSource(((SystemTableDataSource) query.getDataSource()).withRowLimit(rowLimit));
   }
 
   private static boolean readsUnauthorizedSystemTable(final DataSource dataSource)

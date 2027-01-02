@@ -245,4 +245,30 @@ public class SystemTableCursorFactoryTest
       return SystemTableRowGroup.fromRows(ROWS, columns, maxRows);
     }
   }
+
+  /**
+   * The provider gets the row limit only when every row it returns reaches the caller:
+   * when it gets the whole filter and the caller may read every row.
+   */
+  @Test
+  public void testProviderGetsRowLimitOnlyWhenEveryRowReachesCaller()
+  {
+    final Filter a = new EqualityFilter("a", ColumnType.STRING, "x", null);
+    final Filter b = new EqualityFilter("b", ColumnType.STRING, "y", null);
+    final Filter both = new AndFilter(List.of(a, b));
+    final SystemTableAccess someRows = new SystemTableAccess(row -> true);
+
+    Assertions.assertEquals(
+        10,
+        SystemTableCursorFactory.getProviderRowLimit(10, null, List.of(), SystemTableAccess.ALL_ROWS)
+    );
+    Assertions.assertEquals(
+        10,
+        SystemTableCursorFactory.getProviderRowLimit(10, both, List.of(a, b), SystemTableAccess.ALL_ROWS)
+    );
+    Assertions.assertNull(
+        SystemTableCursorFactory.getProviderRowLimit(10, both, List.of(a), SystemTableAccess.ALL_ROWS)
+    );
+    Assertions.assertNull(SystemTableCursorFactory.getProviderRowLimit(10, a, List.of(a), someRows));
+  }
 }
