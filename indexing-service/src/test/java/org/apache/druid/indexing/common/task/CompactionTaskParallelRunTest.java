@@ -97,6 +97,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -902,6 +903,55 @@ public class CompactionTaskParallelRunTest extends AbstractParallelIndexSupervis
     }
     Assertions.assertEquals(3, hourSegmentCount);
     Assertions.assertEquals(3, minuteSegmentCount);
+  }
+
+  @Test
+  public void testPartialIntervalCompactWithFinerSegmentGranularityThenFullIntervalCompact() throws Exception
+  {
+    allowSegmentFetchesByCompactionTask = true;
+    runIndexTask(null, true);
+
+    final Interval partialInterval = Intervals.of("2014-01-01T01:00:00/2014-01-01T02:00:00");
+    final CompactionTask partialCompactionTask = new Builder(DATA_SOURCE, getSegmentCacheManagerFactory())
+        .inputSpec(new CompactionIntervalSpec(partialInterval, null), false)
+        .tuningConfig(AbstractParallelIndexSupervisorTaskTest.DEFAULT_TUNING_CONFIG_FOR_PARALLEL_INDEXING)
+        .granularitySpec(new ClientCompactionTaskGranularitySpec(Granularities.MINUTE, null, null))
+        .build();
+
+    final DataSegmentsWithSchemas partialResult = runTask(partialCompactionTask);
+    verifySchema(partialResult);
+
+    final Collection<DataSegment> segmentsAfterPartial = getCoordinatorClient().fetchUsedSegments(
+        DATA_SOURCE,
+        ImmutableList.of(INTERVAL_TO_INDEX)
+    ).get();
+    Assertions.assertEquals(4, segmentsAfterPartial.size());
+
+    final CompactionTask fullCompactionTask = new Builder(DATA_SOURCE, getSegmentCacheManagerFactory())
+        .inputSpec(new CompactionIntervalSpec(INTERVAL_TO_INDEX, null), false)
+        .tuningConfig(AbstractParallelIndexSupervisorTaskTest.DEFAULT_TUNING_CONFIG_FOR_PARALLEL_INDEXING)
+        .build();
+
+    final DataSegmentsWithSchemas fullResult = runTask(fullCompactionTask);
+    verifySchema(fullResult);
+
+    final List<DataSegment> segmentsAfterFull = new ArrayList<>(
+        getCoordinatorClient().fetchUsedSegments(
+            DATA_SOURCE,
+            ImmutableList.of(INTERVAL_TO_INDEX)
+        ).get()
+    );
+    segmentsAfterFull.sort(Comparator.comparing(s -> s.getInterval().getStartMillis()));
+    Assertions.assertEquals(3, segmentsAfterFull.size());
+    Assertions.assertEquals(new HashSet<>(segmentsAfterFull), fullResult.getSegments());
+    for (int i = 0; i < segmentsAfterFull.size(); i++) {
+      final DataSegment segment = segmentsAfterFull.get(i);
+      Assertions.assertEquals(
+          Intervals.of("2014-01-01T0%d/2014-01-01T0%d", i, i + 1),
+          segment.getInterval()
+      );
+      Assertions.assertSame(NumberedShardSpec.class, segment.getShardSpec().getClass());
+    }
   }
 
 

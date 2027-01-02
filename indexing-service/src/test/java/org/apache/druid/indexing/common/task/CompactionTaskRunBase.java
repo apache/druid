@@ -830,9 +830,7 @@ public abstract class CompactionTaskRunBase
     Assertions.assertEquals(expectedSegments, usedSegments);
   }
 
-  @CompactionTest(
-      Selection.NON_SEGMENT_LOCK_WITH_SIX_HOUR_GRANULARITY_AND_TEST_INTERVAL
-  )
+  @CompactionTest(Selection.SIX_HOUR_GRANULARITY_AND_TEST_INTERVAL)
   public void testPartialIntervalCompactWithFinerSegmentGranularityThanFullIntervalCompactWithDropExistingTrue(
       Configuration configuration
   )
@@ -957,7 +955,7 @@ public abstract class CompactionTaskRunBase
     );
   }
 
-  @CompactionTest(Selection.NON_SEGMENT_LOCK_WITH_SIX_HOUR_GRANULARITY_AND_TEST_INTERVAL)
+  @CompactionTest(Selection.SIX_HOUR_GRANULARITY_AND_TEST_INTERVAL)
   public void testCompactDatasourceOverIntervalWithOnlyTombstones(Configuration configuration) throws Exception
   {
     startCase(configuration);
@@ -1049,9 +1047,7 @@ public abstract class CompactionTaskRunBase
     resultOverOnlyTombstones.rhs.getSegments().forEach(t -> Assertions.assertTrue(t.isTombstone()));
   }
 
-  @CompactionTest(
-      Selection.NON_SEGMENT_LOCK_WITH_SIX_HOUR_GRANULARITY_AND_TEST_INTERVAL
-  )
+  @CompactionTest(Selection.SIX_HOUR_GRANULARITY_AND_TEST_INTERVAL)
   public void testPartialIntervalCompactWithFinerSegmentGranularityThenFullIntervalCompactWithDropExistingFalse(
       Configuration configuration
   )
@@ -1082,7 +1078,7 @@ public abstract class CompactionTaskRunBase
     // the lower version of hour01 segment is visible, but the 3 rows is not because hour01minite00 is overshadowed by a higher version segment.
     Assertions.assertEquals(13, expectedSegments.stream().mapToInt(DataSegment::getTotalRows).sum());
 
-    final CompactionTask fullCompactionTask = compactionTaskBuilder(Granularities.HOUR)
+    final CompactionTask fullCompactionTask = compactionTaskBuilder((Granularity) null)
         // Set dropExisting to false
         .inputSpec(new CompactionIntervalSpec(Intervals.of("2014-01-01/2014-01-02"), null), false)
         .build();
