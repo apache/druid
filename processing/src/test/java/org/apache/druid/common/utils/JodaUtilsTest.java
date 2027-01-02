@@ -185,6 +185,30 @@ public class JodaUtilsTest
   }
 
   @Test
+  public void testCondenseRejectsEarlierStartInOverlappingIntervals()
+  {
+    final List<Interval> intervals = List.of(Intervals.utc(5, 10), Intervals.utc(2, 7));
+    Assertions.assertThrows(IAE.class, () -> JodaUtils.condensedIntervalsIterator(intervals.iterator()).next());
+  }
+
+  @Test
+  public void testCondenseChecksOriginalOrderWithinMergedInterval()
+  {
+    final List<Interval> intervals = List.of(Intervals.utc(1, 10), Intervals.utc(4, 7), Intervals.utc(4, 6));
+    Assertions.assertThrows(IAE.class, () -> JodaUtils.condensedIntervalsIterator(intervals.iterator()).next());
+  }
+
+  @Test
+  public void testCondenseAllowsOrderedNestedIntervals()
+  {
+    final List<Interval> intervals = List.of(Intervals.utc(1, 10), Intervals.utc(4, 6), Intervals.utc(4, 7));
+    Assertions.assertEquals(
+        List.of(Intervals.utc(1, 10)),
+        ImmutableList.copyOf(JodaUtils.condensedIntervalsIterator(intervals.iterator()))
+    );
+  }
+
+  @Test
   public void testCondenseIntervalsSimpleUnsortedIterator()
   {
     List<Interval> intervals = Arrays.asList(

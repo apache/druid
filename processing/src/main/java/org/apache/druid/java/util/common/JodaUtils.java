@@ -75,7 +75,7 @@ public class JodaUtils
    * and no zero-length intervals.
    * <p>
    * The provided intervals must be sorted in ascending order using {@link Comparators#intervalsByStartThenEnd()}.
-   * Otherwise, results are undefined.
+   * Zero-length intervals are ignored before checking the order.
    * <p>
    * The method avoids materialization by incrementally condensing the intervals by
    * starting from the first and looking for "adjacent" intervals. This is
@@ -85,8 +85,7 @@ public class JodaUtils
    * @param sortedIntervals The iterator object containing the intervals to condense
    *
    * @return An iterator for the condensed intervals. By construction the condensed intervals are sorted
-   * by {@link Comparators#intervalsByStartThenEnd()} and contain no repeated elements. The iterator can contain nulls,
-   * they will be skipped if it does.
+   * by {@link Comparators#intervalsByStartThenEnd()} and contain no repeated elements.
    *
    * @throws IAE if an element is null or if sortedIntervals is not sorted in ascending order
    */
@@ -106,8 +105,6 @@ public class JodaUtils
 
     return new Iterator<>()
     {
-      private Interval previous;
-
       @Override
       public boolean hasNext()
       {
@@ -126,16 +123,14 @@ public class JodaUtils
           throw new IAE("Element of intervals is null");
         }
 
-        // check sorted ascending:
-        verifyAscendingSortOrder(previous, currInterval);
-
-        previous = currInterval;
-
+        // Compare consecutive inputs, since merging can hide a change in their order.
+        Interval previous = currInterval;
         while (hasNext()) {
-          Interval next = peekingIterator.peek();
+          final Interval next = peekingIterator.peek();
           if (next == null) {
             throw new IAE("Element of intervals is null");
           }
+          verifyAscendingSortOrder(previous, next);
 
           if (currInterval.abuts(next)) {
             currInterval = new Interval(currInterval.getStart(), next.getEnd());
@@ -151,6 +146,7 @@ public class JodaUtils
           } else {
             break;
           }
+          previous = next;
         }
         return currInterval;
       }
@@ -159,7 +155,7 @@ public class JodaUtils
 
   private static void verifyAscendingSortOrder(Interval previous, Interval current)
   {
-    if (previous != null && previous.isAfter(current)) {
+    if (Comparators.intervalsByStartThenEnd().compare(previous, current) > 0) {
       throw new IAE("Adjacent intervals are not sorted [%s,%s]", previous, current);
     }
   }
