@@ -84,7 +84,79 @@ The input source and format are as above. The columns are expressed as in a SQL 
 Example: `(timestamp VARCHAR, metricType VARCHAR, value BIGINT)`. The optional `EXTEND` keyword
 can precede the column list: `EXTEND (timestamp VARCHAR...)`.
 
+The type of a column describes what the external data contains, not what the query produces.
+For example, if the column `user_id` contains numbers, declare it as `BIGINT`, even if the query builds sketches from them:
+
+```sql
+SELECT
+  "region",
+  DS_HLL("user_id") AS "visitors"
+FROM TABLE(
+  EXTERN(
+    inputSource => '<Druid input source>',
+    inputFormat => '<Druid input format>'
+  )
+) EXTEND (
+  "region" VARCHAR,
+  "user_id" BIGINT
+)
+GROUP BY 1
+```
+
 For more information, see [Read external data with EXTERN](concepts.md#read-external-data-with-extern).
+
+##### Read columns of complex types
+
+External data can contain serialized values of complex types, such as sketches, as binary or as base64 strings.
+The extension that provides the type must be loaded.
+How the values are read depends on the type that you declare for the column.
+
+**Declared with the complex type (recommended)**
+
+Druid decodes the values when it reads them.
+For example, the following query merges the HLL sketches in the column `visitors`:
+
+```sql
+SELECT
+  "region",
+  DS_HLL("visitors") AS "visitors"
+FROM TABLE(
+  EXTERN(
+    inputSource => '<Druid input source>',
+    inputFormat => '<Druid input format>'
+  )
+) EXTEND (
+  "region" VARCHAR,
+  "visitors" TYPE('COMPLEX<HLLSketch>')
+)
+GROUP BY 1
+```
+
+**Declared as `VARCHAR`**
+
+Druid reads the values as base64 strings.
+Decode them with [`DECODE_BASE64_COMPLEX`](../querying/sql-scalar.md#other-scalar-functions) in the query.
+Otherwise, aggregate functions treat the strings as raw values and return wrong results.
+
+```sql
+SELECT
+  "region",
+  DS_HLL(DECODE_BASE64_COMPLEX('HLLSketch', "visitors")) AS "visitors"
+FROM TABLE(
+  EXTERN(
+    inputSource => '<Druid input source>',
+    inputFormat => '<Druid input format>'
+  )
+) EXTEND (
+  "region" VARCHAR,
+  "visitors" VARCHAR
+)
+GROUP BY 1
+```
+
+**Values that cannot be decoded**
+
+If a column is declared with a complex type but a value cannot be decoded, for example because it is a number, the query fails, regardless of `maxParseExceptions`.
 
 #### `EXTERN` to export to a destination
 
