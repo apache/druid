@@ -48,6 +48,9 @@ import org.apache.druid.timeline.partition.NumberedShardSpec;
 import org.apache.druid.utils.CompressionUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
+import org.apache.hadoop.fs.FileUtil;
+import org.apache.hadoop.fs.LocalFileSystem;
+import org.apache.hadoop.fs.Options;
 import org.apache.hadoop.fs.Path;
 import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
@@ -501,10 +504,13 @@ public class HdfsDataSegmentPusherTest
     Assertions.assertArrayEquals(data2, Files.toByteArray(new File(pullTargetDir, "index.smoosh")));
   }
 
-  @Test
-  public void testPushNoneWithUniquePath() throws Exception
+  @ParameterizedTest
+  @EnumSource(value = CompressionUtils.Format.class, names = {"NONE", "ZIP", "LZ4"})
+  public void testOnlyUniquePathsSkipRename(final CompressionUtils.Format format) throws Exception
   {
     final Configuration conf = new Configuration(true);
+    conf.setClass("fs.file.impl", TestLocalFileSystem.class, FileSystem.class);
+    conf.setBoolean("fs.file.impl.disable.cache", true);
 
     final File segmentDir = tempFolder.newFolder();
     final File tmp = new File(segmentDir, "version.bin");
@@ -519,7 +525,7 @@ public class HdfsDataSegmentPusherTest
         config,
         conf,
         null,
-        new DeepStorageSegmentConfig(null, CompressionUtils.Format.NONE)
+        new DeepStorageSegmentConfig(null, format)
     );
 
     final DataSegment segmentToPush = DataSegment.builder(SegmentId.of("foo", Intervals.of("2015/2016"), "0", 0))
@@ -533,12 +539,75 @@ public class HdfsDataSegmentPusherTest
 
     final DataSegment pushedSegment = pusher.push(segmentDir, segmentToPush, true);
 
-    final Pattern pattern =
-        Pattern.compile(".*/foo/20150101T000000\\.000Z_20160101T000000\\.000Z/0/0_[A-Za-z0-9-]{36}_index");
-    Assertions.assertTrue(
-        pattern.matcher(pushedSegment.getLoadSpec().get("path").toString()).matches(),
-        pushedSegment.getLoadSpec().get("path").toString()
+    final String path = pushedSegment.getLoadSpec().get("path").toString();
+    final Pattern pattern = Pattern.compile(
+        ".*/foo/20150101T000000\\.000Z_20160101T000000\\.000Z/0/0_[A-Za-z0-9-]{36}_index"
+        + Pattern.quote(format.getSuffix())
     );
+    Assertions.assertTrue(pattern.matcher(path).matches(), path);
+    Assertions.assertEquals(0, conf.getInt("test.renames", 0));
+
+    final File pullTargetDir = tempFolder.newFolder();
+    new HdfsDataSegmentPuller(conf).getSegmentFiles(new Path(path), pullTargetDir);
+    Assertions.assertArrayEquals(data, Files.toByteArray(new File(pullTargetDir, "version.bin")));
+
+    pusher.push(segmentDir, segmentToPush, false);
+    Assertions.assertEquals(1, conf.getInt("test.renames", 0));
+    pusher.pushToPath(segmentDir, segmentToPush, "shuffle-data/segment");
+    Assertions.assertEquals(2, conf.getInt("test.renames", 0));
+
+    if (format == CompressionUtils.Format.NONE) {
+      final File nested = new File(segmentDir, "nested");
+      Assertions.assertTrue(nested.mkdir());
+      Files.write(data, new File(nested, "payload"));
+      for (final String failure : new String[]{"_index", "nested", "afterCopy"}) {
+        conf.set("test.failure", failure);
+        final DataSegment retried = pusher.push(segmentDir, segmentToPush, true);
+        final File destination = new File(URI.create(retried.getLoadSpec().get("path").toString()));
+        Assertions.assertNull(conf.get("test.failure"));
+        Assertions.assertFalse(new File(URI.create(conf.get("test.failedPath"))).exists());
+        Assertions.assertTrue(new File(URI.create(path)).isDirectory());
+        Assertions.assertArrayEquals(data, Files.toByteArray(new File(destination, "version.bin")));
+        Assertions.assertArrayEquals(data, Files.toByteArray(new File(destination, "nested/payload")));
+        Assertions.assertEquals(2, conf.getInt("test.renames", 0));
+      }
+    }
+  }
+
+  public static class TestLocalFileSystem extends LocalFileSystem
+  {
+    @Override
+    public void copyFromLocalFile(final boolean deleteSource, final boolean overwrite, final Path src, final Path dst)
+        throws IOException
+    {
+      if (getConf().get("test.failure") != null) {
+        getConf().set("test.failedPath", dst.toString());
+      }
+      // Follow FileSystem's copy path so mkdirs is invoked on this test filesystem.
+      FileUtil.copy(getRaw(), src, this, dst, deleteSource, overwrite, getConf());
+      if ("afterCopy".equals(getConf().get("test.failure"))) {
+        getConf().unset("test.failure");
+        throw new IOException("Simulated copy failure");
+      }
+    }
+
+    @Override
+    public boolean mkdirs(final Path dst) throws IOException
+    {
+      final String failure = getConf().get("test.failure");
+      if (failure != null && dst.getName().endsWith(failure)) {
+        getConf().unset("test.failure");
+        return false;
+      }
+      return super.mkdirs(dst);
+    }
+
+    @Override
+    public void rename(final Path src, final Path dst, final Options.Rename... options) throws IOException
+    {
+      getConf().setInt("test.renames", getConf().getInt("test.renames", 0) + 1);
+      super.rename(src, dst, options);
+    }
   }
 
   /**
