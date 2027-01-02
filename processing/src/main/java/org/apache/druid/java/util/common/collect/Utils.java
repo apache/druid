@@ -74,6 +74,10 @@ public class Utils
 
   public static <T> boolean isPrefix(List<T> small, List<T> big)
   {
+    if (small.size() > big.size()) {
+      return false;
+    }
+
     for (int i = 0; i < small.size(); i++) {
       if (!small.get(i).equals(big.get(i))) {
         return false;
