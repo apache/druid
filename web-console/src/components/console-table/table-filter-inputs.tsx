@@ -27,7 +27,7 @@ import {
 } from '@blueprintjs/core';
 import { IconNames } from '@blueprintjs/icons';
 import classNames from 'classnames';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { filterMap, toggle } from '../../utils';
 import { TableFilter } from '../../utils/table-filters';
@@ -47,6 +47,24 @@ export function GenericFilterInput({ column, filter, onChange }: ConsoleTableFil
     needle: '',
   };
 
+  const pendingFilterRef = useRef({
+    focusedText,
+    debouncedValue,
+    mode,
+    needle,
+    onChange,
+  });
+
+  useEffect(() => {
+    pendingFilterRef.current = {
+      focusedText,
+      debouncedValue,
+      mode,
+      needle,
+      onChange,
+    };
+  }, [focusedText, debouncedValue, mode, needle, onChange]);
+
   useEffect(() => {
     const handler = setTimeout(() => {
       if (focusedText !== undefined && focusedText !== debouncedValue) {
@@ -59,6 +77,21 @@ export function GenericFilterInput({ column, filter, onChange }: ConsoleTableFil
       clearTimeout(handler);
     };
   }, [focusedText, debouncedValue, mode, onChange]);
+
+  useEffect(() => {
+    return () => {
+      const {
+        focusedText: text,
+        debouncedValue: debounced,
+        mode: m,
+        needle: currentNeedle,
+        onChange: emit,
+      } = pendingFilterRef.current;
+      if (text !== undefined && text !== debounced && text !== currentNeedle) {
+        emit(TableFilter.combineModeAndNeedle(m, text, true));
+      }
+    };
+  }, []);
 
   return (
     <InputGroup
