@@ -160,7 +160,16 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
         return chronology.hourOfDay().roundFloor(chronology.hours().add(boundary, hours));
       }
     }
-    return chronology.add(period, t, 1);
+    final long next = chronology.add(period, t, 1);
+    if (hasCalendarAlignment() && truncate(t) == t) {
+      // If the clock skips midnight, the bucket starts later that day. The next bucket must not inherit that time.
+      final long nextStart = truncate(next);
+      // With an origin late in a month, a shorter month can round back to the same bucket.
+      if (nextStart > t) {
+        return nextStart;
+      }
+    }
+    return next;
   }
 
   @Override
@@ -499,7 +508,9 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
       } else {
         t = chronology.dayOfWeek().roundFloor(t);
         // default to Monday as beginning of the week
-        return chronology.dayOfWeek().set(t, 1);
+        t = chronology.dayOfWeek().set(t, 1);
+        // round again, because the day of the timestamp may start later than midnight
+        return chronology.dayOfWeek().roundFloor(t);
       }
     }
 
@@ -589,6 +600,16 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
     }
 
     return t;
+  }
+
+  /**
+   * Whether this is a simple period of days or longer in a time zone where the length of a day can change.
+   */
+  private boolean hasCalendarAlignment()
+  {
+    return !isCompound
+           && !chronology.days().isPrecise()
+           && (period.getYears() > 0 || period.getMonths() > 0 || period.getWeeks() > 0 || period.getDays() > 0);
   }
 
   /**

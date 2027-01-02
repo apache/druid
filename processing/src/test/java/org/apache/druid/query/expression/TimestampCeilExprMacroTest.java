@@ -20,6 +20,14 @@
 package org.apache.druid.query.expression;
 
 import nl.jqno.equalsverifier.EqualsVerifier;
+import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.math.expr.ExprEval;
+import org.apache.druid.math.expr.ExpressionType;
+import org.apache.druid.math.expr.InputBindings;
+import org.apache.druid.math.expr.Parser;
+import org.joda.time.DateTime;
+import org.joda.time.DateTimeZone;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 public class TimestampCeilExprMacroTest
@@ -40,5 +48,20 @@ public class TimestampCeilExprMacroTest
                   .withIgnoredFields("analyzeInputsSupplier")
                   .usingGetClass()
                   .verify();
+  }
+
+  @Test
+  public void testCeilOnDayWithoutMidnight()
+  {
+    // 2025-09-07 starts at 01:00 in Santiago, but the next day starts at midnight.
+    final DateTimeZone santiago = DateTimes.inferTzFromString("America/Santiago");
+    final ExprEval<?> eval = Parser
+        .parse("timestamp_ceil(t, 'P1D', null, 'America/Santiago')", TestExprMacroTable.INSTANCE)
+        .eval(InputBindings.forInputSupplier(
+            "t",
+            ExpressionType.LONG,
+            () -> new DateTime("2025-09-07T12", santiago).getMillis()
+        ));
+    Assertions.assertEquals(new DateTime("2025-09-08", santiago).getMillis(), eval.asLong());
   }
 }

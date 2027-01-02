@@ -367,6 +367,8 @@ This will bucket by two-day chunks in the Pacific timezone.
 
 This will bucket by 3-month chunks in the Pacific timezone where the three-month quarters are defined as starting from February.
 
+In some time zones, the clock skips midnight when daylight saving time starts. The bucket for that day starts at the first instant of the day, and the buckets after it start at midnight again, unless `origin` sets another time. For example, 2025-09-07 starts at 01:00 in `America/Santiago`. With `P1D`, that bucket covers the 23 hours from `2025-09-07T01:00:00-03:00` to `2025-09-08T00:00:00-03:00`.
+
 #### Example
 
 Reusing the data in the previous example, if you submit a groupBy query with 1 day period in Pacific timezone,
