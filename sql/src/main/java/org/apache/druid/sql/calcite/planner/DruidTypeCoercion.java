@@ -23,9 +23,13 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.rel.type.RelDataTypeField;
+import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlCallBinding;
 import org.apache.calcite.sql.SqlCharStringLiteral;
+import org.apache.calcite.sql.SqlInsert;
+import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.type.SqlTypeCoercionRule;
 import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
@@ -85,12 +89,11 @@ public class DruidTypeCoercion extends TypeCoercionImpl
   }
 
   /**
-   * Rejects a string literal that cannot be parsed as a number when it is passed as the input of an aggregate function
-   * that expects a number, such as {@code SUM('abc')}. Otherwise the literal is cast to a number, which turns it into
-   * a null, and the aggregator silently returns null. Explicit CASTs are not checked, since they are the user's intent.
+   * Rejects a string literal that cannot be parsed as a number when it is passed to an aggregate function that expects
+   * a number, such as {@code SUM('abc')} or the maxBytes of {@code ARRAY_AGG(dim1, 'abc')}. Otherwise the literal is cast
+   * to a number, which turns it into a null. Explicit CASTs are not checked, since they are the user's intent.
    *
-   * Only the first operand of aggregate functions is checked. Scalar functions keep their current behavior, and other
-   * aggregator operands, such as the maxBytes of ARRAY_AGG, are validated by the aggregators themselves.
+   * Scalar functions keep their current behavior.
    */
   @Override
   public boolean builtinFunctionCoercion(
@@ -99,20 +102,72 @@ public class DruidTypeCoercion extends TypeCoercionImpl
       List<SqlTypeFamily> expectedFamilies
   )
   {
-    if (binding.getOperator().isAggregator()
-        && binding.getOperandCount() > 0
-        && binding.operand(0) instanceof SqlCharStringLiteral) {
-      final RelDataType implicitType = implicitCast(operandTypes.get(0), expectedFamilies.get(0));
-      final String value = ((SqlCharStringLiteral) binding.operand(0)).getValueAs(String.class);
-      if (implicitType != null && SqlTypeUtil.isNumeric(implicitType) && !Calcites.isNumericString(value)) {
-        throw Calcites.nonNumericStringLiteralError(
-            StringUtils.format("Function [%s] argument [1]", binding.getOperator().getName()),
-            value
-        );
+    if (binding.getOperator().isAggregator()) {
+      final int operandCount = Math.min(binding.getOperandCount(), expectedFamilies.size());
+      for (int i = 0; i < operandCount; i++) {
+        if (binding.operand(i) instanceof SqlCharStringLiteral) {
+          final RelDataType implicitType = implicitCast(operandTypes.get(i), expectedFamilies.get(i));
+          final String value = ((SqlCharStringLiteral) binding.operand(i)).getValueAs(String.class);
+          if (implicitType != null && SqlTypeUtil.isNumeric(implicitType) && !Calcites.isNumericString(value)) {
+            throw Calcites.nonNumericStringLiteralError(
+                StringUtils.format("Function [%s] argument [%d]", binding.getOperator().getName(), i + 1),
+                value
+            );
+          }
+        }
       }
     }
 
     return super.builtinFunctionCoercion(binding, operandTypes, expectedFamilies);
+  }
+
+  /**
+   * Casts the source columns of an INSERT or REPLACE to the types of the target columns.
+   *
+   * Since Calcite 1.43, the superclass skips casts that may lose information if the source type is assignable to the
+   * target type, such as BIGINT to DOUBLE.
+   * Druid needs these casts, because the type of the query result determines the type of the ingested column.
+   */
+  @Override
+  public boolean querySourceCoercion(
+      @Nullable SqlValidatorScope scope,
+      RelDataType sourceRowType,
+      RelDataType targetRowType,
+      SqlNode query
+  )
+  {
+    final List<RelDataTypeField> sourceFields = sourceRowType.getFieldList();
+    final List<RelDataTypeField> targetFields = targetRowType.getFieldList();
+    boolean coerced = super.querySourceCoercion(scope, sourceRowType, targetRowType, query);
+
+    if (!(query instanceof SqlInsert)) {
+      return coerced;
+    }
+
+    for (int i = 0; i < sourceFields.size(); i++) {
+      if (!isSameOrCastable(sourceFields.get(i).getType(), targetFields.get(i).getType())) {
+        // The superclass did nothing, and the validator reports the error.
+        return coerced;
+      }
+    }
+
+    final SqlNode source = ((SqlInsert) query).getSource();
+    for (int i = 0; i < sourceFields.size(); i++) {
+      final RelDataType sourceType = sourceFields.get(i).getType();
+      final RelDataType targetType = targetFields.get(i).getType();
+      if (!SqlTypeUtil.equalSansNullability(factory, sourceType, targetType)
+          && !RexUtil.isLosslessCast(sourceType, targetType)
+          && SqlTypeUtil.canAssignFrom(targetType, sourceType)) {
+        coerced = rowTypeCoercion(scope, source, i, targetType) || coerced;
+      }
+    }
+    return coerced;
+  }
+
+  private boolean isSameOrCastable(RelDataType sourceType, RelDataType targetType)
+  {
+    return SqlTypeUtil.equalSansNullability(factory, sourceType, targetType)
+           || SqlTypeUtil.canCastFrom(targetType, sourceType, validator.getTypeMappingRule());
   }
 
   /**

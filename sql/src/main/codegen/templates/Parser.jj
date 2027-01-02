@@ -56,6 +56,7 @@ import org.apache.calcite.sql.SqlDynamicParam;
 import org.apache.calcite.sql.SqlExplain;
 import org.apache.calcite.sql.SqlExplainFormat;
 import org.apache.calcite.sql.SqlExplainLevel;
+import org.apache.calcite.sql.SqlFromQuery;
 import org.apache.calcite.sql.SqlFunction;
 import org.apache.calcite.sql.SqlFunctionCategory;
 import org.apache.calcite.sql.SqlHint;
@@ -85,6 +86,7 @@ import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlNumericLiteral;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.SqlOrderBy;
+import org.apache.calcite.sql.SqlPipeWhere;
 import org.apache.calcite.sql.SqlPivot;
 import org.apache.calcite.sql.SqlPostfixOperator;
 import org.apache.calcite.sql.SqlPrefixOperator;
@@ -107,9 +109,12 @@ import org.apache.calcite.sql.SqlUtil;
 import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.SqlWith;
 import org.apache.calcite.sql.SqlWithItem;
+import org.apache.calcite.sql.SqlCycleClause;
+import org.apache.calcite.sql.SqlSearchClause;
 import org.apache.calcite.sql.fun.SqlCase;
 import org.apache.calcite.sql.fun.SqlInternalOperators;
 import org.apache.calcite.sql.fun.SqlLibraryOperators;
+import org.apache.calcite.sql.fun.SqlRowOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.fun.SqlTrimFunction;
 import org.apache.calcite.sql.parser.Span;
@@ -189,6 +194,34 @@ public class ${parser.class} extends SqlAbstractParserImpl
 
     private boolean allowRowValueStar() {
         return rowValueStarCount > 0;
+    }
+
+    /**
+     * Whether {@code *} is currently allowed as a bare grouping element in
+     * GROUPING SETS / ROLLUP / CUBE. Set while parsing a grouping element
+     * when the {@code isGroupingSetsStarAllowed} conformance is on.
+     *
+     * <p>Note that the validator expands such a star only in the
+     * well-defined positions of the syntax: a complete grouping set, an
+     * element of a grouping set, or an argument of ROLLUP or CUBE (including
+     * grouping constructs nested within GROUPING SETS). A star nested inside
+     * other expressions, say {@code ABS(*)}, parses too, but the validator
+     * does not expand it, and validation fails because {@code *} is not a
+     * known column.
+     */
+    private int groupingStarCount;
+
+    private void pushGroupingStar() {
+        groupingStarCount++;
+    }
+
+    private void popGroupingStar() {
+        assert groupingStarCount > 0;
+        groupingStarCount--;
+    }
+
+    private boolean allowGroupingStar() {
+        return groupingStarCount > 0;
     }
 
     /**
@@ -281,6 +314,24 @@ public class ${parser.class} extends SqlAbstractParserImpl
     private SqlNode extend(SqlNode table, SqlNodeList extendList) {
         return SqlStdOperatorTable.EXTEND.createCall(
             Span.of(table, extendList).pos(), table, extendList);
+    }
+
+    /**
+     * Returns the parser position of the given token.
+     *
+     * <p>Declared as a plain method (rather than JAVACODE) so it can be called
+     * from generated lookahead code, which does not declare
+     * {@code throws ParseException}.
+     *
+     * @param token token whose position to return
+     * @return parser position spanning the given token
+     */
+    private static SqlParserPos pos(Token token) {
+        return new SqlParserPos(
+            token.beginLine,
+            token.beginColumn,
+            token.endLine,
+            token.endColumn);
     }
 
     /** Adds a warning that a token such as "HOURS" was used,
@@ -650,6 +701,7 @@ JAVACODE boolean matchesPrefix(int[] seq, int[][] prefixes)
 
 SqlNode ExprOrJoinOrOrderedQuery(ExprContext exprContext) :
 {
+    final boolean with = getToken(1).kind == WITH;
     SqlNode e;
     final List<Object> list = new ArrayList<Object>();
 }
@@ -661,13 +713,16 @@ SqlNode ExprOrJoinOrOrderedQuery(ExprContext exprContext) :
         LOOKAHEAD(2)
         e = Query(exprContext)
         e = OrderByLimitOpt(e)
+        e = PipeOpt(e, with)
         { return e; }
     |
         e = TableRef1(ExprContext.ACCEPT_QUERY_OR_JOIN)
         ( e = JoinTable(e) )*
         { list.add(e); }
         ( AddSetOpQuery(list, exprContext) )*
-        { return SqlParserUtil.toTree(list); }
+        { e = SqlParserUtil.toTree(list); }
+        e = PipeOpt(e, false)
+        { return e; }
     )
 }
 
@@ -679,13 +734,13 @@ SqlNode ExprOrJoinOrOrderedQuery(ExprContext exprContext) :
  *
  * <blockquote><pre>
  *    [ LIMIT { count | ALL } ]
- *    [ OFFSET start ]</pre>
+ *    [ OFFSET { start | expression } ]</pre>
  * </blockquote>
  *
  * <p>Trino syntax for limit:
  *
  * <blockquote><pre>
- *    [ OFFSET start ]
+ *    [ OFFSET { start | expression } ]
  *    [ LIMIT { count | ALL } ]</pre>
  * </blockquote>
  *
@@ -698,17 +753,19 @@ SqlNode ExprOrJoinOrOrderedQuery(ExprContext exprContext) :
  * <p>SQL:2008 syntax for limit:
  *
  * <blockquote><pre>
- *    [ OFFSET start { ROW | ROWS } ]
- *    [ FETCH { FIRST | NEXT } [ count ] { ROW | ROWS } ONLY ]</pre>
+ *    [ OFFSET { start | expression } { ROW | ROWS } ]
+ *    [ FETCH { FIRST | NEXT } [ count | (expression) ] { ROW | ROWS } ONLY ]</pre>
  * </blockquote>
  */
 SqlNode OrderedQueryOrExpr(ExprContext exprContext) :
 {
+    final boolean with = getToken(1).kind == WITH;
     SqlNode e;
 }
 {
     e = QueryOrExpr(exprContext)
     e = OrderByLimitOpt(e)
+    e = PipeOpt(e, with)
     { return e; }
 }
 
@@ -773,7 +830,7 @@ void OffsetClause(Span s, SqlNode[] offsetFetch) :
     // ROW or ROWS is required in SQL:2008 but we make it optional
     // because it is not present in Postgres-style syntax.
     <OFFSET> { s.add(this); }
-    offsetFetch[0] = UnsignedNumericLiteralOrParam()
+    offsetFetch[0] = OffsetCount()
     [ <ROW> | <ROWS> ]
 }
 
@@ -786,8 +843,41 @@ void FetchClause(SqlNode[] offsetFetch) :
 {
     // SQL:2008-style syntax. "OFFSET ... FETCH ...".
     // If you specify both LIMIT and FETCH, FETCH wins.
-    <FETCH> ( <FIRST> | <NEXT> ) offsetFetch[1] = UnsignedNumericLiteralOrParam()
+    <FETCH> ( <FIRST> | <NEXT> ) offsetFetch[1] = FetchCount()
     ( <ROW> | <ROWS> ) <ONLY>
+}
+
+/**
+ * Parses the start value or expression of an OFFSET clause.
+ */
+SqlNode OffsetCount() :
+{
+    final SqlNode e;
+}
+{
+    // Unlike FETCH expressions, OFFSET expressions do not require parentheses
+    // and may start with a numeric literal or dynamic parameter. Therefore, a
+    // separate UnsignedNumericLiteralOrParam alternative would consume only
+    // the prefix of expressions such as "OFFSET 1 + 2" or "OFFSET ? + 1".
+    // Expression also covers standalone start values.
+    e = Expression(ExprContext.ACCEPT_NON_QUERY)
+    { return e; }
+}
+
+/**
+ * Parses the row count of a FETCH clause. Expressions must be parenthesized.
+ */
+SqlNode FetchCount() :
+{
+    final SqlNode e;
+}
+{
+    (
+        e = UnsignedNumericLiteralOrParam()
+    |
+        <LPAREN> e = Expression(ExprContext.ACCEPT_NON_QUERY) <RPAREN>
+    )
+    { return e; }
 }
 
 /**
@@ -827,7 +917,7 @@ void LimitClause(Span s, SqlNode[] offsetFetch) :
 }
 
 /**
- * Parses a leaf in a query expression (SELECT, VALUES or TABLE).
+ * Parses a leaf in a query expression (SELECT, VALUES, TABLE or FROM).
  */
 SqlNode LeafQuery(ExprContext exprContext) :
 {
@@ -843,6 +933,138 @@ SqlNode LeafQuery(ExprContext exprContext) :
     e = TableConstructor() { return e; }
 |
     e = ExplicitTable(getPos()) { return e; }
+|
+    e = FromQuery() { return e; }
+}
+
+/**
+ * Parses a standalone FROM clause. Only valid under conformance levels
+ * that allow pipe syntax.
+ */
+SqlNode FromQuery() :
+{
+    final SqlNode fromClause;
+    final Span s;
+}
+{
+    <FROM> {
+        s = span();
+        if (!this.conformance.isPipeSyntaxAllowed()) {
+            throw SqlUtil.newContextException(getPos(),
+                RESOURCE.pipeSyntaxNotAllowed());
+        }
+    }
+    fromClause = FromClause()
+    // Report helpful error messages for common mistakes. (Generally, FROM
+    // must be followed by pipe operators.)
+    [
+        LOOKAHEAD(1)
+        (
+            <WHERE> {
+                throw SqlUtil.newContextException(getPos(),
+                    RESOURCE.pipeClauseNotAllowed("WHERE", "|> WHERE"));
+            }
+        |
+            <ORDER> {
+                throw SqlUtil.newContextException(getPos(),
+                    RESOURCE.fromQueryClauseNotAllowed("ORDER BY"));
+            }
+        |
+            <LIMIT> {
+                throw SqlUtil.newContextException(getPos(),
+                    RESOURCE.fromQueryClauseNotAllowed("LIMIT"));
+            }
+        |
+            <OFFSET> {
+                throw SqlUtil.newContextException(getPos(),
+                    RESOURCE.fromQueryClauseNotAllowed("OFFSET"));
+            }
+        |
+            <FETCH> {
+                throw SqlUtil.newContextException(getPos(),
+                    RESOURCE.fromQueryClauseNotAllowed("FETCH"));
+            }
+        |
+            ( <UNION> | <INTERSECT> | <EXCEPT> | <SET_MINUS> ) {
+                throw SqlUtil.newContextException(getPos(),
+                    RESOURCE.fromQueryInSetOpNotAllowed());
+            }
+        )
+    ]
+    { return new SqlFromQuery(s.end(this), fromClause); }
+}
+
+/**
+ * Parses zero or more pipe operators that follow the query {@code e}.
+ *
+ * <p>The flag {@code with} signifies whether {@code e} is a WITH that is not
+ * in parentheses, or an ORDER BY of such a WITH. If so, the operators are
+ * applied to the body of the WITH, so that they can reference its CTEs.
+ */
+SqlNode PipeOpt(SqlNode e, boolean with) :
+{
+    SqlWith w = null;
+}
+{
+    {
+        if (with && getToken(1).kind == PIPE) {
+            if (e instanceof SqlOrderBy) {
+                final SqlOrderBy orderBy = (SqlOrderBy) e;
+                w = (SqlWith) orderBy.query;
+                orderBy.setOperand(0, w.body);
+            } else {
+                w = (SqlWith) e;
+                e = w.body;
+            }
+        }
+    }
+    ( e = PipeOperator(e) )*
+    {
+        if (w != null) {
+            w.setOperand(1, e);
+            return w;
+        }
+        return e;
+    }
+}
+
+/**
+ * Parses one pipe operation.
+ */
+SqlNode PipeOperator(SqlNode e) :
+{
+    final Span s;
+}
+{
+    <PIPE> {
+        s = span();
+        if (!this.conformance.isPipeSyntaxAllowed()) {
+            throw SqlUtil.newContextException(getPos(),
+                RESOURCE.pipeSyntaxNotAllowed());
+        }
+        if (!e.isA(SqlKind.QUERY)) {
+            // A pipe operator applies only to a query.
+            checkNonQueryExpression(ExprContext.ACCEPT_QUERY);
+        }
+    }
+    (
+        e = PipeWhere(s, e)
+    )
+    { return e; }
+}
+
+/**
+ * Parses a {@code |> WHERE} operation.
+ */
+SqlNode PipeWhere(Span s, SqlNode e) :
+{
+    final SqlNode condition;
+}
+{
+    <WHERE> condition = Expression(ExprContext.ACCEPT_SUB_QUERY)
+    {
+        return new SqlPipeWhere(s.end(this), e, condition);
+    }
 }
 
 /**
@@ -1037,6 +1259,24 @@ List<SqlNode> FunctionParameterList(ExprContext exprContext) :
     }
 }
 
+void AllOrDistinctOrDistinctOn(List<SqlLiteral> keywords, List<SqlNode> distinctOnList) :
+{
+    final Span s;
+    final SqlNodeList distinctOn;
+}
+{
+    <ALL> { keywords.add(SqlSelectKeyword.ALL.symbol(getPos())); }
+|
+    <DISTINCT> { s = span(); }
+    (
+        <ON> <LPAREN>
+        distinctOn = ExpressionCommaList(s, ExprContext.ACCEPT_SUB_QUERY)
+        <RPAREN>
+        { distinctOnList.addAll(distinctOn.getList()); }
+    )?
+    { keywords.add(SqlSelectKeyword.DISTINCT.symbol(s.end(this))); }
+}
+
 SqlLiteral AllOrDistinct() :
 {
 }
@@ -1096,6 +1336,9 @@ void AddArg(List<SqlNode> list, ExprContext exprContext) :
 {
     final SqlIdentifier name;
     SqlNode e;
+    final Span s;
+    SqlNodeList partitionList;
+    SqlNodeList orderList;
 }
 {
     (
@@ -1109,6 +1352,17 @@ void AddArg(List<SqlNode> list, ExprContext exprContext) :
         e = LambdaExpression()
     |
         e = Expression(exprContext)
+        // A set-semantics table argument may be a partitioned sub-query, e.g.
+        // "(SELECT ...) PARTITION BY key [ORDER BY ...]".
+        [
+            { s = span(); }
+            <PARTITION> <BY> partitionList = SimpleIdentifierOrList()
+            (
+                orderList = OrderByOfSetSemanticsTable()
+            |   { orderList = SqlNodeList.EMPTY; }
+            )
+            { e = CreateSetSemanticsTableIfNeeded(s, e, partitionList, orderList); }
+        ]
     |
         e = TableParam()
     )
@@ -1203,7 +1457,12 @@ SqlNode SqlStmt() :
         stmt = SqlTruncate()
     |
 </#if>
-        stmt = OrderedQueryOrExpr(ExprContext.ACCEPT_QUERY)
+        stmt = OrderedQueryOrExpr(ExprContext.ACCEPT_NONCURSOR) {
+            if (!stmt.isA(SqlKind.QUERY)) {
+                throw SqlUtil.newContextException(stmt.getParserPosition(),
+                    RESOURCE.invalidStatement());
+            }
+        }
     |
         stmt = SqlExplain()
     |
@@ -1278,6 +1537,8 @@ void AddKeyValueOption(List<SqlNode> list) :
     )
     <EQ>
     (
+        value = NumericLiteral()
+    |
         value = StringLiteral()
     |
         value = SimpleIdentifier()
@@ -1389,6 +1650,7 @@ SqlSelect SqlSelect() :
     final SqlNode qualify;
     final SqlNodeList by;
     final List<SqlNode> hints = new ArrayList<SqlNode>();
+    final List<SqlNode> distinctOnList = new ArrayList<SqlNode>();
     final Span s;
 }
 {
@@ -1400,14 +1662,29 @@ SqlSelect SqlSelect() :
             keywords.add(SqlSelectKeyword.STREAM.symbol(getPos()));
         }
     )?
+<#if parser.includeDistinctOn!default.parser.includeDistinctOn>
+    (
+        AllOrDistinctOrDistinctOn(keywords, distinctOnList)
+    )?
+<#else>
     (
         keyword = AllOrDistinct() { keywords.add(keyword); }
     )?
+</#if>
     {
         keywordList = new SqlNodeList(keywords, s.addAll(keywords).pos());
     }
     AddSelectItem(selectList)
+<#if parser.includeSelectListTrailingComma!default.parser.includeSelectListTrailingComma>
+    // GoogleSQL (BigQuery) allows a trailing comma at the end of the SELECT
+    // list, e.g. "SELECT a, b, FROM t". With LOOKAHEAD(2), the loop is exited
+    // when the token after ',' cannot begin a select item; the optional ','
+    // below then consumes the trailing comma.
+    ( LOOKAHEAD(2) <COMMA> AddSelectItem(selectList) )*
+    [ <COMMA> ]
+<#else>
     ( <COMMA> AddSelectItem(selectList) )*
+</#if>
 <#if parser.includeSelectBy!false>
     ( by = SqlSelectBy() | { by = null; } )
 <#else>
@@ -1431,10 +1708,14 @@ SqlSelect SqlSelect() :
         }
     )
     {
+        final SqlNodeList distinctOn = distinctOnList.isEmpty()
+            ? null
+            : new SqlNodeList(distinctOnList, Span.of(distinctOnList).pos());
         final SqlSelect select = new SqlSelect(s.end(this), keywordList,
             new SqlNodeList(selectList, Span.of(selectList).pos()),
             fromClause, where, groupBy, having, windowDecls, qualify,
-            null, null, null, new SqlNodeList(hints, getPos()));
+            null, null, null, new SqlNodeList(hints, getPos()),
+            distinctOn);
         SqlByRewriter.rewrite(select, by);
         return select;
     }
@@ -1697,7 +1978,8 @@ SqlNode PartitionedQueryOrQueryOrExpr(ExprContext exprContext) :
     SqlNode e;
 }
 {
-    e = OrderedQueryOrExpr(exprContext)
+    // QueryOrExpr, not OrderedQueryOrExpr: ORDER BY is handled by PartitionedByAndOrderBy below.
+    e = QueryOrExpr(exprContext)
     e = PartitionedByAndOrderBy(e)
 
     { return e; }
@@ -2073,7 +2355,6 @@ void AddSelectItem(List<SqlNode> list) :
     )
 }
 
-<#if (parser.includeStarExclude!default.parser.includeStarExclude)>
 /**
  * Parses one unaliased expression in a select list.
  */
@@ -2082,6 +2363,8 @@ SqlNode SelectExpression() :
     SqlNode e;
     SqlNodeList excludeList;
     SqlNodeList replaceList;
+    SqlIdentifier sqlIdentifier;
+    SqlParserPos pos;
 }
 {
     (
@@ -2092,47 +2375,42 @@ SqlNode SelectExpression() :
         e = Expression(ExprContext.ACCEPT_SUB_QUERY)
     )
     (
-<#if (parser.includeStarExclude!default.parser.includeStarExclude)>
         excludeList = StarExcludeList() {
             if (!(e instanceof SqlIdentifier)) {
                 throw SqlUtil.newContextException(excludeList.getParserPosition(),
                     RESOURCE.selectExcludeRequiresStar());
             }
-            final SqlIdentifier sqlIdentifier = (SqlIdentifier) e;
+            sqlIdentifier = (SqlIdentifier) e;
             if (!sqlIdentifier.isStar()) {
                 throw SqlUtil.newContextException(excludeList.getParserPosition(),
                     RESOURCE.selectExcludeRequiresStar());
             }
-            final SqlParserPos pos = SqlParserPos.sum(
+            pos = SqlParserPos.sum(
                 ImmutableList.of(sqlIdentifier.getParserPosition(),
                     excludeList.getParserPosition()));
             return new SqlStarExclude(pos, sqlIdentifier, excludeList);
         }
     |
-</#if>
-<#if (parser.includeStarExclude!default.parser.includeStarExclude)>
         replaceList = StarReplaceList() {
             if (!(e instanceof SqlIdentifier)) {
                 throw SqlUtil.newContextException(replaceList.getParserPosition(),
                     RESOURCE.selectReplaceRequiresStar());
             }
-            final SqlIdentifier sqlIdentifier = (SqlIdentifier) e;
+            sqlIdentifier = (SqlIdentifier) e;
             if (!sqlIdentifier.isStar()) {
                 throw SqlUtil.newContextException(replaceList.getParserPosition(),
                     RESOURCE.selectReplaceRequiresStar());
             }
-            final SqlParserPos pos = SqlParserPos.sum(
+            pos = SqlParserPos.sum(
                 ImmutableList.of(sqlIdentifier.getParserPosition(),
                     replaceList.getParserPosition()));
             return new SqlStarReplace(pos, sqlIdentifier, replaceList);
         }
     |
-</#if>
         { return e; }
     )
 }
 
-<#if (parser.includeStarExclude!default.parser.includeStarExclude)>
 SqlNodeList StarExcludeList() :
 {
     final Span s;
@@ -2153,9 +2431,7 @@ SqlNodeList StarExcludeList() :
         return new SqlNodeList(list, s.end(this));
     }
 }
-</#if>
 
-<#if (parser.includeStarExclude!default.parser.includeStarExclude)>
 SqlNodeList StarReplaceList() :
 {
     final Span s;
@@ -2181,25 +2457,6 @@ SqlNodeList StarReplaceList() :
         return new SqlNodeList(list, s.end(this));
     }
 }
-</#if>
-<#else>
-/**
- * Parses one unaliased expression in a select list.
- */
-SqlNode SelectExpression() :
-{
-    SqlNode e;
-}
-{
-    <STAR> {
-        return SqlIdentifier.star(getPos());
-    }
-|
-    e = Expression(ExprContext.ACCEPT_SUB_QUERY) {
-        return e;
-    }
-}
-</#if>
 
 SqlLiteral Natural() :
 {
@@ -2265,39 +2522,43 @@ SqlNode FromClause() :
     SqlLiteral joinType;
 }
 {
-    e = TableRef1(ExprContext.ACCEPT_QUERY_OR_JOIN)
+    e = Join()
     (
         // Comma joins should only occur at top-level in the FROM clause.
+        // JOIN binds tighter than comma, as required by the SQL standard:
+        // "FROM a, b JOIN c" means "FROM a, (b JOIN c)".
         // Valid:
         //  * FROM a, b
         //  * FROM (a CROSS JOIN b), c
         // Not valid:
         //  * FROM a CROSS JOIN (b, c)
-        LOOKAHEAD(1)
-        e = JoinOrCommaTable(e)
+        LOOKAHEAD(2)
+        <COMMA> { joinType = JoinType.COMMA.symbol(getPos()); }
+        e2 = Join() {
+            e = new SqlJoin(joinType.getParserPosition(),
+                e,
+                SqlLiteral.createBoolean(false, joinType.getParserPosition()),
+                joinType,
+                e2,
+                JoinConditionType.NONE.symbol(SqlParserPos.ZERO),
+                null);
+        }
     )*
     { return e; }
 }
 
-SqlNode JoinOrCommaTable(SqlNode e) :
+/** Parses a table reference followed by zero or more joins. */
+SqlNode Join() :
 {
-    SqlNode e2;
-    SqlLiteral joinType;
+    SqlNode e;
 }
 {
-    LOOKAHEAD(2)
-    <COMMA> { joinType = JoinType.COMMA.symbol(getPos()); }
-    e2 = TableRef1(ExprContext.ACCEPT_QUERY_OR_JOIN) {
-        return new SqlJoin(joinType.getParserPosition(),
-            e,
-            SqlLiteral.createBoolean(false, joinType.getParserPosition()),
-            joinType,
-            e2,
-            JoinConditionType.NONE.symbol(SqlParserPos.ZERO),
-            null);
-    }
-|
-    e2 = JoinTable(e) { return e2; }
+    e = TableRef1(ExprContext.ACCEPT_QUERY_OR_JOIN)
+    (
+        LOOKAHEAD(2)
+        e = JoinTable(e)
+    )*
+    { return e; }
 }
 
 /** Matches "LEFT JOIN t ON ...", "RIGHT JOIN t USING ...", "JOIN t". */
@@ -2477,6 +2738,12 @@ SqlNode TableRef3(ExprContext exprContext, boolean lateral) :
             ]
         )
     |
+        LOOKAHEAD(<LATERAL> CompoundTableIdentifier() <LPAREN>)
+        <LATERAL> { lateral = true; }
+        tableName = CompoundTableIdentifier()
+        tableRef = ImplicitTableFunctionCallArgs(tableName)
+        tableRef = addLateral(tableRef, lateral)
+    |
         LOOKAHEAD(2)
         [ <LATERAL> { lateral = true; } ]
         tableRef = ParenthesizedExpression(exprContext)
@@ -2534,9 +2801,7 @@ SqlNode TableRef3(ExprContext exprContext, boolean lateral) :
             // Standard SQL (and Postgres) allow applying "AS alias" to a JOIN,
             // e.g. "FROM (a CROSS JOIN b) AS c". The new alias obscures the
             // internal aliases, and columns cannot be referenced if they are
-            // not unique. TODO: Support this behavior; see
-            // [CALCITE-5168] Allow AS after parenthesized JOIN
-            checkNotJoin(tableRef);
+            // not unique.
             if (columnAliasList == null) {
                 tableRef = SqlStdOperatorTable.AS.createCall(
                     Span.of(tableRef).end(this), tableRef, alias);
@@ -2566,7 +2831,7 @@ SqlNode Tablesample(SqlNode tableRef) :
 {
     <TABLESAMPLE> { s = span(); checkNotJoin(tableRef); }
     (
-        <SUBSTITUTE> <LPAREN> sample = StringLiteral() <RPAREN>
+        <SUBSTITUTE> <LPAREN> sample = CharacterStringLiteral() <RPAREN>
         {
             String sampleName =
                 SqlLiteral.unchain(sample).getValueAs(String.class);
@@ -2805,12 +3070,14 @@ void AddRowConstructor(List<SqlNode> list) :
 
 /**
  * Parses a row constructor in the context of a VALUES expression.
+ * Supports optional field-name aliases: {@code ROW(expr AS fieldName, ...)}.
  */
 SqlNode RowConstructor() :
 {
-    final SqlNodeList valueList;
+    SqlNodeList valueList;
     final SqlNode value;
     final Span s;
+    final List<SqlNode> nameList = new ArrayList<SqlNode>();
 }
 {
     // hints are necessary here due to common LPAREN prefixes
@@ -2822,15 +3089,24 @@ SqlNode RowConstructor() :
         <LPAREN> { s = span(); }
         <ROW>
         valueList = ParenthesizedQueryOrCommaListWithDefault(ExprContext.ACCEPT_NONCURSOR)
-        <RPAREN> { s.add(this); }
+        <RPAREN>
+        {
+            s.add(this);
+            return buildRowCall(s.end(valueList), valueList, null);
+        }
     |
+        // Standard forms: ROW(e1 [AS n1], e2, ...) or (e1 [AS n1], e2, ...)
         LOOKAHEAD(3)
         (
             <ROW> { s = span(); }
         |
             { s = Span.of(); }
         )
-        valueList = ParenthesizedQueryOrCommaListWithDefault(ExprContext.ACCEPT_NONCURSOR)
+        { nameList.clear(); }
+        valueList = RowArgListWithParens(ExprContext.ACCEPT_NONCURSOR, nameList)
+        {
+            return buildRowCall(s.end(valueList), valueList, nameList);
+        }
     |
         value = Expression(ExprContext.ACCEPT_NONCURSOR)
         {
@@ -2843,15 +3119,9 @@ SqlNode RowConstructor() :
             s = Span.of(value);
             valueList = new SqlNodeList(ImmutableList.of(value),
                 value.getParserPosition());
+            return buildRowCall(s.end(valueList), valueList, null);
         }
     )
-    {
-        // REVIEW jvs 8-Feb-2004: Should we discriminate between scalar
-        // sub-queries inside of ROW and row sub-queries?  The standard does,
-        // but the distinction seems to be purely syntactic.
-        return SqlStdOperatorTable.ROW.createCall(s.end(valueList),
-            (List<SqlNode>) valueList);
-    }
 }
 
 /** Parses a WHERE clause for SELECT, DELETE, and UPDATE. */
@@ -2869,35 +3139,64 @@ SqlNode Where() :
 SqlNodeList GroupBy() :
 {
     final List<SqlNode> list;
-    final boolean distinct;
     final Span s;
+    SqlParserPos pos;
 }
 {
     <GROUP> { s = span(); }
     <BY>
     (
-        <DISTINCT> { distinct = true; }
-    |   <ALL> { distinct = false; }
-    |   { distinct = false; }
+        <DISTINCT>
+        list = GroupingElementList() {
+            pos = s.end(this);
+            return new SqlNodeList(
+                ImmutableList.of(
+                    SqlInternalOperators.GROUP_BY_DISTINCT.createCall(pos, list)), pos
+            );
+        }
+    |
+        <ALL>
+        (
+            LOOKAHEAD(2)
+            list = GroupingElementList() {
+                return new SqlNodeList(list, s.end(this));
+            }
+        |
+            {
+                pos = s.end(this);
+                return new SqlNodeList(
+                    ImmutableList.of(
+                        SqlInternalOperators.GROUP_BY_ALL.createCall(pos)), pos
+                );
+            }
+        )
+    |
+        list = GroupingElementList() {
+            return new SqlNodeList(list, s.end(this));
+        }
     )
-    list = GroupingElementList() {
-        final SqlParserPos pos = s.end(this);
-        final List<SqlNode> list2 = distinct
-            ? ImmutableList.of(
-                SqlInternalOperators.GROUP_BY_DISTINCT.createCall(pos, list))
-            : list;
-        return new SqlNodeList(list2, pos);
-    }
 }
 
 List<SqlNode> GroupingElementList() :
 {
     final List<SqlNode> list = new ArrayList<SqlNode>();
+    final boolean starAllowed =
+        this.conformance.isGroupingSetsStarAllowed();
 }
 {
+    {
+        if (starAllowed) {
+            pushGroupingStar();
+        }
+    }
     AddGroupingElement(list)
     ( LOOKAHEAD(2) <COMMA> AddGroupingElement(list) )*
-    { return list; }
+    {
+        if (starAllowed) {
+            popGroupingStar();
+        }
+        return list;
+    }
 }
 
 void AddGroupingElement(List<SqlNode> list) :
@@ -2905,6 +3204,8 @@ void AddGroupingElement(List<SqlNode> list) :
     final List<SqlNode> subList;
     final SqlNodeList nodes;
     final Span s;
+    final boolean starAllowed =
+        this.conformance.isGroupingSetsStarAllowed();
 }
 {
     LOOKAHEAD(2)
@@ -2914,20 +3215,40 @@ void AddGroupingElement(List<SqlNode> list) :
             SqlStdOperatorTable.GROUPING_SETS.createCall(s.end(this), subList));
     }
 |   <ROLLUP> { s = span(); }
-    <LPAREN> nodes = ExpressionCommaList(s, ExprContext.ACCEPT_SUB_QUERY)
+    <LPAREN> {
+        if (starAllowed) {
+            pushGroupingStar();
+        }
+    }
+    nodes = ExpressionCommaList(s, ExprContext.ACCEPT_SUB_QUERY)
     <RPAREN> {
+        if (starAllowed) {
+            popGroupingStar();
+        }
         list.add(
             SqlStdOperatorTable.ROLLUP.createCall(s.end(this), nodes.getList()));
     }
 |   <CUBE> { s = span(); }
-    <LPAREN> nodes = ExpressionCommaList(s, ExprContext.ACCEPT_SUB_QUERY)
+    <LPAREN> {
+        if (starAllowed) {
+            pushGroupingStar();
+        }
+    }
+    nodes = ExpressionCommaList(s, ExprContext.ACCEPT_SUB_QUERY)
     <RPAREN> {
+        if (starAllowed) {
+            popGroupingStar();
+        }
         list.add(
             SqlStdOperatorTable.CUBE.createCall(s.end(this), nodes.getList()));
     }
 |   LOOKAHEAD(3)
     <LPAREN> { s = span(); } <RPAREN> {
         list.add(new SqlNodeList(s.end(this)));
+    }
+|   LOOKAHEAD({ allowGroupingStar() && getToken(1).kind == STAR })
+    <STAR> {
+        list.add(SqlIdentifier.star(getPos()));
     }
 |   AddExpression(list, ExprContext.ACCEPT_SUB_QUERY)
 }
@@ -3143,6 +3464,7 @@ SqlNodeList OrderBy(boolean accept) :
 {
     final List<SqlNode> list = new ArrayList<SqlNode>();
     final Span s;
+    SqlNode all;
 }
 {
     <ORDER> {
@@ -3154,10 +3476,32 @@ SqlNodeList OrderBy(boolean accept) :
             throw SqlUtil.newContextException(s.pos(), RESOURCE.illegalOrderBy());
         }
     }
-    <BY> OrderItemList(list)
-    {
-        return new SqlNodeList(list, s.addAll(list).pos());
-    }
+    <BY>
+    (
+        <ALL> { all = SqlInternalOperators.ORDER_BY_ALL.createCall(getPos()); }
+        (
+            <ASC>
+        |   <DESC> { all = SqlStdOperatorTable.DESC.createCall(getPos(), all); }
+        )?
+        (
+            LOOKAHEAD(2)
+            <NULLS> <FIRST> {
+                all = SqlStdOperatorTable.NULLS_FIRST.createCall(getPos(), all);
+            }
+        |
+            <NULLS> <LAST> {
+                all = SqlStdOperatorTable.NULLS_LAST.createCall(getPos(), all);
+            }
+        )?
+        {
+            list.add(all);
+            return new SqlNodeList(list, s.addAll(list).pos());
+        }
+    |
+        OrderItemList(list) {
+            return new SqlNodeList(list, s.addAll(list).pos());
+        }
+    )
 }
 
 <#if parser.includeSelectBy!false>
@@ -3874,6 +4218,18 @@ void AddSetOpQuery(List<Object> list, ExprContext exprContext) :
         pos = getPos();
         checkQueryExpression(exprContext);
     }
+    [
+        // Deliberately require parentheses, as GoogleSQL does.
+        LOOKAHEAD(1)
+        <FROM> {
+            if (!this.conformance.isPipeSyntaxAllowed()) {
+                throw SqlUtil.newContextException(getPos(),
+                    RESOURCE.pipeSyntaxNotAllowed());
+            }
+            throw SqlUtil.newContextException(getPos(),
+                RESOURCE.fromQueryInSetOpNotAllowed());
+        }
+    ]
     e = LeafQueryOrExpr(ExprContext.ACCEPT_QUERY) {
         list.add(new SqlParserUtil.ToTreeListItem(op, pos));
         list.add(e);
@@ -3898,13 +4254,67 @@ void AddWithItem(List<SqlWithItem> list, SqlLiteral recursive) :
     final SqlIdentifier id;
     final SqlNodeList columnList;
     final SqlNode definition;
+    SqlSearchClause search = null;
+    SqlCycleClause cycle = null;
 }
 {
     id = SimpleIdentifier()
     ( columnList = ParenthesizedSimpleIdentifierList() | { columnList = null; } )
     <AS>
     definition = ParenthesizedExpression(ExprContext.ACCEPT_QUERY)
-    { list.add(new SqlWithItem(id.getParserPosition(), id, columnList, definition, recursive)); }
+    [ search = SearchClause() ]
+    [ cycle = CycleClause() ]
+    { list.add(new SqlWithItem(id.getParserPosition(), id, columnList, definition, recursive,
+        search, cycle)); }
+}
+
+SqlSearchClause SearchClause() :
+{
+    final Span s;
+    final SqlSearchClause.SearchMode mode;
+    final List<SqlNode> columns = new ArrayList<SqlNode>();
+    SqlIdentifier column;
+    final SqlIdentifier orderColumn;
+}
+{
+    <SEARCH> { s = span(); }
+    ( <DEPTH> { mode = SqlSearchClause.SearchMode.DEPTH; }
+    | <BREADTH> { mode = SqlSearchClause.SearchMode.BREADTH; } )
+    <FIRST> <BY>
+    column = SimpleIdentifier() { columns.add(column); }
+    ( <COMMA> column = SimpleIdentifier() { columns.add(column); } )*
+    <SET> orderColumn = SimpleIdentifier()
+    { return new SqlSearchClause(s.end(this), SqlLiteral.createSymbol(mode, s.pos()),
+        new SqlNodeList(columns, s.pos()), orderColumn); }
+}
+
+SqlCycleClause CycleClause() :
+{
+    final Span s;
+    final List<SqlNode> columns = new ArrayList<SqlNode>();
+    SqlIdentifier column;
+    final SqlIdentifier markColumn;
+    final SqlNode markValue;
+    final SqlNode defaultValue;
+    final SqlIdentifier pathColumn;
+}
+{
+    <CYCLE> { s = span(); }
+    column = SimpleIdentifier() { columns.add(column); }
+    ( <COMMA> column = SimpleIdentifier() { columns.add(column); } )*
+    <SET> markColumn = SimpleIdentifier()
+    (
+        <TO> markValue = Expression(ExprContext.ACCEPT_NON_QUERY)
+        <DEFAULT_> defaultValue = Expression(ExprContext.ACCEPT_NON_QUERY)
+    |
+        {
+            markValue = SqlLiteral.createBoolean(true, markColumn.getParserPosition());
+            defaultValue = SqlLiteral.createBoolean(false, markColumn.getParserPosition());
+        }
+    )
+    <USING> pathColumn = SimpleIdentifier()
+    { return new SqlCycleClause(s.end(this), new SqlNodeList(columns, s.pos()),
+        markColumn, markValue, defaultValue, pathColumn); }
 }
 
 /**
@@ -4277,6 +4687,27 @@ SqlKind comp() :
 }
 
 /**
+ * Builds a ROW call from parsed expressions and optional field-name aliases.
+ * Uses the singleton ROW operator when all names are absent, and a per-instance
+ * SqlRowOperator (carrying the names) when any AS alias was written.
+ */
+JAVACODE SqlNode buildRowCall(SqlParserPos pos, SqlNodeList exprList, List<SqlNode> nameList) {
+  if (nameList != null) {
+    for (int i = 0; i < nameList.size(); i++) {
+      if (nameList.get(i) != null) {
+        final List<String> fieldNames = new ArrayList<String>();
+        for (int j = 0; j < nameList.size(); j++) {
+          SqlNode n = nameList.get(j);
+          fieldNames.add(n instanceof SqlLiteral ? ((SqlLiteral) n).getValueAs(String.class) : null);
+        }
+        return new SqlRowOperator("ROW", fieldNames).createCall(pos, (List<SqlNode>) exprList.getList());
+      }
+    }
+  }
+  return SqlStdOperatorTable.ROW.createCall(pos, (List<SqlNode>) exprList.getList());
+}
+
+/**
  * Parses a unary row expression, or a parenthesized expression of any
  * kind.
  */
@@ -4287,6 +4718,9 @@ SqlNode Expression3(ExprContext exprContext) :
     final SqlNodeList list1;
     final Span s;
     final Span rowSpan;
+    // Populated by RowArgListWithParens: one entry per expression, either a
+    // SqlLiteral string for an AS-aliased field name, or null if unnamed.
+    final List<SqlNode> rowFieldNames = new ArrayList<SqlNode>();
 }
 {
     LOOKAHEAD(2)
@@ -4303,7 +4737,7 @@ SqlNode Expression3(ExprContext exprContext) :
         s = span();
         pushRowValueStar();
     }
-    list = ParenthesizedQueryOrCommaList(exprContext) {
+    list = RowArgListWithParens(exprContext, rowFieldNames) {
         try {
             if (exprContext != ExprContext.ACCEPT_ALL
                 && exprContext != ExprContext.ACCEPT_CURSOR
@@ -4312,7 +4746,7 @@ SqlNode Expression3(ExprContext exprContext) :
                 throw SqlUtil.newContextException(s.end(list),
                     RESOURCE.illegalRowExpression());
             }
-            return SqlStdOperatorTable.ROW.createCall(list);
+            return buildRowCall(list.getParserPosition(), list, rowFieldNames);
         } finally {
             popRowValueStar();
         }
@@ -4322,12 +4756,11 @@ SqlNode Expression3(ExprContext exprContext) :
         <ROW> { rowSpan = span(); pushRowValueStar(); }
     |   { rowSpan = null; }
     )
-    list1 = ParenthesizedQueryOrCommaList(exprContext) {
+    list1 = RowArgListWithParens(exprContext, rowFieldNames) {
         try {
             if (rowSpan != null) {
                 // interpret as row constructor
-                return SqlStdOperatorTable.ROW.createCall(rowSpan.end(list1),
-                    (List<SqlNode>) list1);
+                return buildRowCall(rowSpan.end(list1), list1, rowFieldNames);
             }
         } finally {
             if (rowSpan != null) {
@@ -4383,10 +4816,68 @@ SqlNode Expression3(ExprContext exprContext) :
             return list1.get(0).clone(list1.getParserPosition());
         } else {
             // interpret as row constructor
-            return SqlStdOperatorTable.ROW.createCall(span().end(list1),
-                (List<SqlNode>) list1);
+            return buildRowCall(span().end(list1), list1, rowFieldNames);
         }
     }
+}
+
+/**
+ * Parses a parenthesized comma list for ROW constructors.
+ * Supports optional field-name aliases: {@code (expr AS fieldName, ...)}.
+ * Populates {@code nameList} with field names (or null for unnamed fields).
+ * Returns a SqlNodeList of the value expressions.
+ */
+SqlNodeList RowArgListWithParens(ExprContext exprContext, List<SqlNode> nameList) :
+{
+    SqlNode e;
+    SqlIdentifier alias;
+    final List<SqlNode> exprList = new ArrayList<SqlNode>();
+    ExprContext firstExprContext = exprContext;
+    final Span s;
+}
+{
+    <LPAREN>
+    {
+        s = span();
+        switch (exprContext) {
+        case ACCEPT_SUB_QUERY:
+            firstExprContext = ExprContext.ACCEPT_NONCURSOR;
+            break;
+        case ACCEPT_CURSOR:
+            firstExprContext = ExprContext.ACCEPT_ALL;
+            break;
+        }
+    }
+    (
+        e = OrderedQueryOrExpr(firstExprContext)
+        (
+            <AS> alias = SimpleIdentifier()
+            { exprList.add(e); nameList.add(SqlLiteral.createCharString(alias.getSimple(), alias.getParserPosition())); }
+        |
+            { exprList.add(e); nameList.add(null); }
+        )
+    |
+        e = Default() { exprList.add(e); nameList.add(null); }
+    )
+    (
+        <COMMA>
+        {
+            checkNonQueryExpression(exprContext);
+        }
+        (
+            e = Expression(exprContext)
+            (
+                <AS> alias = SimpleIdentifier()
+                { exprList.add(e); nameList.add(SqlLiteral.createCharString(alias.getSimple(), alias.getParserPosition())); }
+            |
+                { exprList.add(e); nameList.add(null); }
+            )
+        |
+            e = Default() { exprList.add(e); nameList.add(null); }
+        )
+    )*
+    <RPAREN>
+    { return new SqlNodeList(exprList, s.end(this)); }
 }
 
 /**
@@ -4401,7 +4892,8 @@ SqlNode LambdaExpression() :
 {
     parameters = SimpleIdentifierOrListOrEmpty()
     <LAMBDA> { s = span(); }
-    expression = Expression(ExprContext.ACCEPT_NON_QUERY)
+    // The validator rejects sub-queries in the body
+    expression = Expression(ExprContext.ACCEPT_SUB_QUERY)
     {
         return new SqlLambda(s.end(this), parameters, expression);
     }
@@ -4627,11 +5119,41 @@ SqlCall PercentileFunctionCall() :
 
 
 /**
+ * Parses an EXCLUDE or EXCEPT clause following a star inside a ROW constructor,
+ * e.g. {@code ROW(* EXCLUDE(col1, col2))} or {@code ROW(t.* EXCEPT(t.col))}.
+ *
+ * @param starIdentifier the star (e.g. "*" or "t.*") that precedes the EXCLUDE clause
+ */
+SqlNode RowStarExclude(SqlIdentifier starIdentifier) :
+{
+    SqlIdentifier id;    // current column identifier being parsed
+    final List<SqlNode> list = new ArrayList<SqlNode>();
+    Span s;
+}
+{
+    (<EXCLUDE> | <EXCEPT>)
+    <LPAREN> { s = span(); }
+    id = CompoundIdentifier() { list.add(id); }
+    (
+        <COMMA> id = CompoundIdentifier() { list.add(id); }
+    )*
+    <RPAREN> {
+        final SqlNodeList excludeList = new SqlNodeList(list, s.end(this));
+        return new SqlStarExclude(
+            SqlParserPos.sum(ImmutableList.of(
+                starIdentifier.getParserPosition(),
+                excludeList.getParserPosition())),
+            starIdentifier, excludeList);
+    }
+}
+
+/**
  * Parses an atomic row expression.
  */
 SqlNode AtomicRowExpression() :
 {
     final SqlNode e;
+    SqlNode rowStar;
 }
 {
     (
@@ -4662,10 +5184,36 @@ SqlNode AtomicRowExpression() :
     |
         e = ContextVariable()
     |
+        // Parses "t.*" or "t.* EXCLUDE (col, ...)" inside a ROW constructor
         e = CompoundIdentifier()
+        (
+            LOOKAHEAD({ allowRowValueStar()
+                && (getToken(1).kind == EXCLUDE || getToken(1).kind == EXCEPT) })
+            rowStar = RowStarExclude((SqlIdentifier) e) { return rowStar; }
+        |
+            {}
+        )
     |
-        LOOKAHEAD({ allowRowValueStar() })
-        <STAR> { return SqlIdentifier.star(getPos()); }
+        // Parses "*" or "* EXCLUDE (col, ...)" inside a ROW constructor
+        LOOKAHEAD(<STAR>, { allowRowValueStar() })
+        <STAR> {
+            final SqlIdentifier starId = SqlIdentifier.star(getPos());
+        }
+        (
+            LOOKAHEAD((<EXCLUDE> | <EXCEPT>))
+            rowStar = RowStarExclude(starId) { return rowStar; }
+        |
+            { return starId; }
+        )
+    |
+        // Parses a bare "*" grouping element appearing inside a tuple or
+        // argument list of GROUPING SETS / ROLLUP / CUBE. (A star nested
+        // inside other expressions, say ABS(*), parses too, but the
+        // validator does not expand it and validation fails.)
+        LOOKAHEAD({ allowGroupingStar() && getToken(1).kind == STAR })
+        <STAR> {
+            return SqlIdentifier.star(getPos());
+        }
     |
         e = NewSpecification()
     |
@@ -5036,11 +5584,7 @@ SqlLiteral SpecialLiteral() :
  */
 SqlNode StringLiteral() :
 {
-    String p;
-    final List<SqlLiteral> frags;
-    char unicodeEscapeChar = 0;
-    String charSet = null;
-    SqlCharStringLiteral literal;
+    final SqlNode e;
 }
 {
     // A continued string literal consists of a head fragment and one or more
@@ -5049,6 +5593,22 @@ SqlNode StringLiteral() :
     // or comments may not occur between the prefix and the first quote, the
     // head fragment, with any prefix, is one token.
 
+    (
+        e = BinaryStringLiteral()
+    |
+        e = CharacterStringLiteral()
+    )
+    { return e; }
+}
+
+/** Parses a binary string literal, such as {@code X'ABCD'}.
+ * The result has the same form as the result of {@link #StringLiteral}. */
+SqlNode BinaryStringLiteral() :
+{
+    String p;
+    final List<SqlLiteral> frags;
+}
+{
     <BINARY_STRING_LITERAL>
     {
         frags = new ArrayList<SqlLiteral>();
@@ -5087,7 +5647,19 @@ SqlNode StringLiteral() :
             return SqlStdOperatorTable.LITERAL_CHAIN.createCall(pos2, frags);
         }
     }
-|
+}
+
+/** Parses a character string literal, such as {@code 'abc'}.
+ * The result has the same form as the result of {@link #StringLiteral}. */
+SqlNode CharacterStringLiteral() :
+{
+    String p;
+    final List<SqlLiteral> frags;
+    char unicodeEscapeChar = 0;
+    String charSet = null;
+    SqlCharStringLiteral literal;
+}
+{
     (
         <PREFIXED_STRING_LITERAL>
         { charSet = SqlParserUtil.getCharacterSet(token.image); }
@@ -5463,7 +6035,7 @@ SqlNode PeriodConstructor() :
     <COMMA>
     AddExpression(args, ExprContext.ACCEPT_SUB_QUERY)
     <RPAREN> {
-        return SqlStdOperatorTable.ROW.createCall(s.end(this), args);
+        return buildRowCall(s.end(this), new SqlNodeList(args, s.end(this)), null);
     }
 }
 
@@ -6286,6 +6858,14 @@ SqlTypeNameSpec SqlTypeName1(Span s) :
 }
 {
     (
+        <GEOGRAPHY> {
+            if (!this.conformance.allowGeography()) {
+                throw SqlUtil.newContextException(getPos(), RESOURCE.geographyDisabled());
+            }
+            s.add(this);
+            sqlTypeName = SqlTypeName.GEOGRAPHY;
+        }
+    |
         <GEOMETRY> {
             if (!this.conformance.allowGeometry()) {
                 throw SqlUtil.newContextException(getPos(), RESOURCE.geometryDisabled());
@@ -6888,9 +7468,16 @@ SqlNode BuiltinFunctionCall() :
                         flag = SqlTrimFunction.Flag.LEADING.symbol(getPos());
                     }
                 )
-                [ trimChars = Expression(ExprContext.ACCEPT_SUB_QUERY) ]
-                <FROM> { fromPos = getPos(); }
-                e = Expression(ExprContext.ACCEPT_SUB_QUERY)
+                (
+                    <FROM> { fromPos = getPos() ;}
+                    e = Expression(ExprContext.ACCEPT_SUB_QUERY)
+                |
+                    e = Expression(ExprContext.ACCEPT_SUB_QUERY)
+                    [
+                        <FROM> { trimChars = e; fromPos = getPos(); }
+                        e = Expression(ExprContext.ACCEPT_SUB_QUERY)
+                    ]
+                )
             )
             |
             (
@@ -8392,6 +8979,17 @@ SqlBinaryOperator BinaryRowOperator() :
     // <IN> is handled as a special case
     <EQ> { return SqlStdOperatorTable.EQUALS; }
 |   <LEFTSHIFT> { return SqlStdOperatorTable.BIT_LEFT_SHIFT; }
+    // The right shift operator ">>" is matched as two ">" tokens rather than a
+    // single ">>" token. A greedy ">>" token would be produced by the lexer even
+    // when the two ">" characters close nested angle-bracket types (e.g.
+    // MAP<INT, MAP<INT, INT>>), breaking type parsing. Matching two ">" tokens here
+    // keeps right shift confined to expression context. The semantic lookahead
+    // requires the two ">" to be immediately adjacent (no intervening whitespace),
+    // so "a > > b" is not treated as a right shift; otherwise we fall through to
+    // the single ">" (greater-than) alternative below.
+|   LOOKAHEAD({ getToken(1).kind == GT && getToken(2).kind == GT
+        && pos(getToken(1)).endsImmediatelyBefore(pos(getToken(2))) })
+    <GT> <GT> { return SqlStdOperatorTable.BIT_RIGHT_SHIFT; }
 |   <GT> { return SqlStdOperatorTable.GREATER_THAN; }
 |   <LT> { return SqlStdOperatorTable.LESS_THAN; }
 |   <LE> { return SqlStdOperatorTable.LESS_THAN_OR_EQUAL; }
@@ -8732,6 +9330,7 @@ SqlPostfixOperator PostfixRowOperator() :
 |   < G: "G" >
 |   < GENERAL: "GENERAL" >
 |   < GENERATED: "GENERATED" >
+|   < GEOGRAPHY: "GEOGRAPHY" >
 |   < GEOMETRY: "GEOMETRY" >
 |   < GET: "GET" >
 |   < GLOBAL: "GLOBAL" >
@@ -9415,6 +10014,7 @@ void NonReservedKeyWord2of3() :
 |   < QUOTE: "'" >
 |   < DOUBLE_QUOTE: "\"" >
 |   < VERTICAL_BAR: "|" >
+|   < PIPE: "|>" >
 |   < CARET: "^" >
 |   < AMPERSAND: "&" >
 |   < LEFTSHIFT: "<<" >

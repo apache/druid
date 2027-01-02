@@ -129,6 +129,7 @@ parser: {
     "G"
     "GENERAL"
     "GENERATED"
+    "GEOGRAPHY"
     "GEOMETRY"
     "GO"
     "GOTO"
@@ -461,4 +462,6 @@ parser: {
   includeParsingStringLiteralAsArrayLiteral: false
   includeIntervalWithoutQualifier: false
   includeStarExclude: false
+  includeDistinctOn: false
+  includeSelectListTrailingComma: false
 }

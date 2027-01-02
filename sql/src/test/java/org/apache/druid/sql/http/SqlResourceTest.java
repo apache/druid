@@ -1642,7 +1642,7 @@ public class SqlResourceTest extends CalciteTestBase
 
     validateInvalidSqlError(
         errorResponse,
-        "Incorrect syntax near the keyword 'FROM' at line 1, column 1"
+        "Pipe syntax is not allowed under the current SQL conformance level"
     );
     Assertions.assertEquals(0, testRequestLogger.getSqlQueryLogs().size()); // Invalid queries are not logged
     Assertions.assertTrue(lifecycleManager.getAll("id").isEmpty());

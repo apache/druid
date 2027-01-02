@@ -36,6 +36,16 @@ public class DruidTypeFactoryTest
   private final RelDataType mapType = typeFactory.createMapType(varcharType, varcharType);
 
   @Test
+  public void testRealIsDouble()
+  {
+    Assertions.assertEquals(
+        typeFactory.createSqlType(SqlTypeName.DOUBLE),
+        typeFactory.createSqlType(SqlTypeName.REAL)
+    );
+    Assertions.assertEquals(SqlTypeName.FLOAT, typeFactory.createSqlType(SqlTypeName.FLOAT).getSqlTypeName());
+  }
+
+  @Test
   public void testLeastRestrictiveArrayAndCharacter()
   {
     Assertions.assertNull(typeFactory.leastRestrictive(ImmutableList.of(arrayType, varcharType)));

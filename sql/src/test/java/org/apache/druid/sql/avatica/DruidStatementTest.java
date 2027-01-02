@@ -709,7 +709,7 @@ public class DruidStatementTest extends CalciteTestBase
               TypedValue.ofLocal(ColumnMetaData.Rep.STRING, "foo")), null);
       frame = statement.nextFrame(AbstractDruidJdbcStatement.START_OFFSET, 6);
       Assertions.assertEquals(
-          Meta.Frame.create(0, true, Collections.emptyList()),
+          Meta.Frame.create(0, true, Collections.singletonList(new Object[] {0L})),
           frame
       );
     }

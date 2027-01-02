@@ -1,0 +1,29 @@
+!set outputformat mysql
+!use druidtest:///
+
+# Druid treats REAL as DOUBLE, so REAL constants must keep 64-bit precision.
+SELECT
+  CAST(0.1 AS REAL) AS r,
+  CAST(0.1 AS DOUBLE) AS d,
+  CAST(16777217 AS REAL) AS big
+FROM foo
+LIMIT 1;
++-----+-----+----------+
+| r   | d   | big      |
++-----+-----+----------+
+| 0.1 | 0.1 | 16777217 |
++-----+-----+----------+
+(1 row)
+
+!ok
+
+# The constant must match the DOUBLE value that it was written as.
+SELECT dbl1, CAST(dbl1 AS REAL) AS r FROM numfoo WHERE dbl1 = CAST(1.7 AS REAL);
++------+-----+
+| dbl1 | r   |
++------+-----+
+|  1.7 | 1.7 |
++------+-----+
+(1 row)
+
+!ok

@@ -33,7 +33,7 @@ select ranking, trend_score from t ORDER BY trend_score;
 LogicalProject(ranking=[$2], trend_score=[$1])
   LogicalSort(sort0=[$1], dir0=[ASC])
     LogicalSort(fetch=[10])
-      LogicalWindow(window#0=[window(partition {0} order by [0] aggs [RANK()])])
+      LogicalWindow(window#0=[window(partition {0} aggs [RANK()])])
         LogicalProject(m2=[$1], trend_score=[$2])
           LogicalAggregate(group=[{5, 6}], trend_score=[COUNT($5)])
             LogicalTableScan(table=[[druid, foo]])
@@ -42,7 +42,7 @@ LogicalProject(ranking=[$2], trend_score=[$1])
 DruidProject(ranking=[$2], trend_score=[$1], druid=[logical])
   DruidSort(sort0=[$1], dir0=[ASC], druid=[logical])
     DruidSort(fetch=[10], druid=[logical])
-      DruidWindow(window#0=[window(partition {0} order by [0] aggs [RANK()])])
+      DruidWindow(window#0=[window(partition {0} aggs [RANK()])])
         DruidProject(m2=[$1], trend_score=[$2], druid=[logical])
           DruidAggregate(group=[{5, 6}], trend_score=[COUNT($5)], druid=[logical])
             DruidTableScan(table=[[druid, foo]], druid=[logical])
@@ -131,7 +131,7 @@ DruidProject(ranking=[$2], trend_score=[$1], druid=[logical])
             "type" : "window",
             "processor" : {
               "type" : "rank",
-              "group" : [ "d1" ],
+              "group" : [ ],
               "outputColumn" : "w0",
               "asPercent" : false
             }

@@ -22,7 +22,7 @@ package org.apache.druid.sql.calcite.rule;
 import org.apache.calcite.plan.RelOptRuleCall;
 import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.core.Sort;
-import org.apache.calcite.rex.RexLiteral;
+import org.apache.druid.sql.calcite.planner.OffsetLimit;
 import org.apache.druid.sql.calcite.rel.DruidUnionRel;
 import org.immutables.value.Value;
 
@@ -66,8 +66,9 @@ public class DruidSortUnionRule extends RelRule<DruidSortUnionRule.Config>
     final Sort sort = call.rel(0);
     final DruidUnionRel unionRel = call.rel(1);
 
-    final int limit = RexLiteral.intValue(sort.fetch);
-    final int offset = sort.offset != null ? RexLiteral.intValue(sort.offset) : 0;
+    final OffsetLimit offsetLimit = OffsetLimit.fromSort(sort);
+    final int limit = (int) offsetLimit.getLimit();
+    final int offset = (int) offsetLimit.getOffset();
 
     final DruidUnionRel newUnionRel = DruidUnionRel.create(
         unionRel.getPlannerContext(),

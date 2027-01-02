@@ -134,7 +134,6 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1651,7 +1650,9 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       );
       statement.setString(1, "foo");
       Assertions.assertEquals(
-          Collections.emptyList(),
+          ImmutableList.of(
+              ImmutableMap.of("cnt", 0L)
+          ),
           getRows(statement.executeQuery())
       );
       statement.setString(1, "dummy");

@@ -531,8 +531,8 @@ public class CalciteLookupFunctionQueryTest extends BaseCalciteQueryTest
         buildFilterTestExpectedQuery(
             expressionVirtualColumn("v0", LOOKUP_EXPRESSION, ColumnType.STRING),
             and(
-                not(istrue(in("dim1", ImmutableList.of("6", "abc")))),
-                notNull("v0")
+                notNull("v0"),
+                not(in("v0", ImmutableList.of("nonexistent", "x6", "xabc")))
             )
         ),
         ImmutableList.of()
@@ -588,8 +588,8 @@ public class CalciteLookupFunctionQueryTest extends BaseCalciteQueryTest
         buildFilterTestExpectedQuery(
             expressionVirtualColumn("v0", LOOKUP_EXPRESSION, ColumnType.STRING),
             or(
-                not(istrue(equality("dim1", "6", ColumnType.STRING))),
-                isNull("v0")
+                isNull("v0"),
+                not(in("v0", ImmutableList.of("nonexistent", "x6")))
             )
         ),
         ImmutableList.of(

@@ -30,6 +30,7 @@ import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptCostFactory;
 import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.plan.RelOptTable.ViewExpander;
+import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.RelTraitDef;
 import org.apache.calcite.plan.RelTraitSet;
 import org.apache.calcite.plan.volcano.VolcanoPlanner;
@@ -51,7 +52,6 @@ import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.util.SqlOperatorTables;
 import org.apache.calcite.sql.validate.SqlValidator;
-import org.apache.calcite.sql2rel.RelDecorrelator;
 import org.apache.calcite.sql2rel.SqlRexConvertletTable;
 import org.apache.calcite.sql2rel.SqlToRelConverter;
 import org.apache.calcite.sql2rel.TopDownGeneralDecorrelator;
@@ -70,7 +70,7 @@ import java.util.Objects;
 import java.util.Properties;
 
 /**
- * Calcite planner. Clone of Calcite's {@link PlannerImpl}, as of version 1.42, with the following adjustments:
+ * Calcite planner. Clone of Calcite's {@link PlannerImpl}, as of version 1.43, with the following adjustments:
  *
  * <ul>
  * <li>The validator is retained in a field and exposed through {@link #getValidator()}.</li>
@@ -313,6 +313,22 @@ public class CalcitePlanner implements Planner, ViewExpander
     return rel(sql).rel;
   }
 
+  /**
+   * Decorrelates a plan, unless the plan contains a sub-query.
+   *
+   * The decorrelators must not see a mixture of {@code RexSubQuery} expressions and {@code Correlate} nodes.
+   * A plan that contains a sub-query is decorrelated later, by a program that removes the sub-queries first.
+   */
+  private static RelNode decorrelate(final RelNode rel, final RelBuilder relBuilder, final boolean topDown)
+  {
+    if (RelOptUtil.containsSubQuery(rel)) {
+      return rel;
+    }
+    return topDown
+           ? TopDownGeneralDecorrelator.decorrelateQuery(rel, relBuilder)
+           : DruidRelDecorrelator.decorrelateQuery(rel, relBuilder);
+  }
+
   @Override
   public RelRoot rel(SqlNode sql)
   {
@@ -340,9 +356,7 @@ public class CalcitePlanner implements Planner, ViewExpander
     root = root.withRel(sqlToRelConverter.flattenTypes(root.rel, true));
     final RelBuilder relBuilder =
         config.getRelBuilderFactory().create(cluster, null);
-    root = config.isTopDownGeneralDecorrelationEnabled()
-           ? root.withRel(TopDownGeneralDecorrelator.decorrelateQuery(root.rel, relBuilder))
-           : root.withRel(RelDecorrelator.decorrelateQuery(root.rel, relBuilder));
+    root = root.withRel(decorrelate(root.rel, relBuilder, config.isTopDownGeneralDecorrelationEnabled()));
     state = CalcitePlanner.State.STATE_5_CONVERTED;
     return root;
   }
@@ -420,9 +434,7 @@ public class CalcitePlanner implements Planner, ViewExpander
     root = root.withRel(sqlToRelConverter.flattenTypes(root.rel, true));
     final RelBuilder relBuilder =
         config.getRelBuilderFactory().create(cluster, null);
-    return config.isTopDownGeneralDecorrelationEnabled()
-           ? root.withRel(TopDownGeneralDecorrelator.decorrelateQuery(root.rel, relBuilder))
-           : root.withRel(RelDecorrelator.decorrelateQuery(root.rel, relBuilder));
+    return root.withRel(decorrelate(root.rel, relBuilder, config.isTopDownGeneralDecorrelationEnabled()));
   }
 
   // CalciteCatalogReader is stateless; no need to store one
