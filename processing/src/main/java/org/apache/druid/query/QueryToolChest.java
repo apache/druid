@@ -56,11 +56,9 @@ public abstract class QueryToolChest<ResultType, QueryType extends Query<ResultT
     // See https://github.com/apache/druid/issues/6977
     if (resultTypeReference != null) {
       baseResultType = typeFactory.constructType(resultTypeReference);
-      bySegmentResultType = typeFactory.constructParametrizedType(
+      bySegmentResultType = typeFactory.constructParametricType(
           Result.class,
-          Result.class,
-          typeFactory.constructParametrizedType(
-              BySegmentResultValueClass.class,
+          typeFactory.constructParametricType(
               BySegmentResultValueClass.class,
               baseResultType
           )

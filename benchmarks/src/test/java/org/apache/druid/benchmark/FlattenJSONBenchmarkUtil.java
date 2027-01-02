@@ -46,7 +46,7 @@ public class FlattenJSONBenchmarkUtil
   public FlattenJSONBenchmarkUtil()
   {
     mapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.PUBLIC_ONLY);
-    mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
+    mapper.setDefaultPropertyInclusion(JsonInclude.Include.NON_NULL);
   }
 
   public JsonInputFormat getFlatFormat()

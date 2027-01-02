@@ -83,8 +83,7 @@ public class RabbitStreamIndexTaskRunner
       ObjectMapper mapper,
       Object object)
   {
-    return mapper.convertValue(object, mapper.getTypeFactory().constructParametrizedType(
-        SeekableStreamEndSequenceNumbers.class,
+    return mapper.convertValue(object, mapper.getTypeFactory().constructParametricType(
         SeekableStreamEndSequenceNumbers.class,
         String.class,
         Long.class));

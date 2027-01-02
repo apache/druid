@@ -89,8 +89,7 @@ public class KinesisIndexTaskRunner extends SeekableStreamIndexTaskRunner<String
       Object object
   )
   {
-    return mapper.convertValue(object, mapper.getTypeFactory().constructParametrizedType(
-        SeekableStreamEndSequenceNumbers.class,
+    return mapper.convertValue(object, mapper.getTypeFactory().constructParametricType(
         SeekableStreamEndSequenceNumbers.class,
         String.class,
         String.class
