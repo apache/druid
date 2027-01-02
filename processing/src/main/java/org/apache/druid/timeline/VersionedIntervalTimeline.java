@@ -461,7 +461,8 @@ public class VersionedIntervalTimeline<VersionType, ObjectType extends Overshado
           ))
           .collect(Collectors.toSet());
 
-      // 2. Visible timelineEntries can also have overshadowed objects. Add them to the result too.
+      // 2. Visible timelineEntries can also have overshadowed objects.
+      // incompletePartitionsTimeline is a superset of completePartitionsTimeline (contains all visible entries).
       for (TimelineEntry entry : incompletePartitionsTimeline.values()) {
         final List<PartitionChunk<ObjectType>> overshadowedEntries = entry.partitionHolder.getOvershadowed();
         if (!overshadowedEntries.isEmpty()) {
