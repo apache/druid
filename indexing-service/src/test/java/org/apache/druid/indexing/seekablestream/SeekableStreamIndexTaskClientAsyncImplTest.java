@@ -513,11 +513,37 @@ public class SeekableStreamIndexTaskClientAsyncImplTest
         () -> client.pauseAsync(TASK_ID).get(10, TimeUnit.SECONDS)
     );
 
-    Assertions.assertInstanceOf(IllegalStateException.class, e.getCause());
+    Assertions.assertInstanceOf(TaskPublishingException.class, e.getCause());
     Assertions.assertEquals(
         "Task [the-task] started publishing before it could pause, aborting",
         e.getCause().getMessage()
     );
+  }
+
+  @Test
+  public void test_pauseAsync_conflictWhenPublishing() throws Exception
+  {
+    serviceClient.expectAndThrow(
+        new RequestBuilder(HttpMethod.POST, "/pause").timeout(httpTimeout),
+        new HttpResponseException(
+            new StringFullResponseHolder(
+                new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.CONFLICT),
+                StandardCharsets.UTF_8
+            )
+        )
+    ).expectAndRespond(
+        new RequestBuilder(HttpMethod.GET, "/status").timeout(httpTimeout),
+        HttpResponseStatus.OK,
+        Collections.emptyMap(),
+        jsonMapper.writeValueAsBytes(SeekableStreamIndexTaskRunner.Status.PUBLISHING)
+    );
+
+    final ExecutionException e = Assertions.assertThrows(
+        ExecutionException.class,
+        () -> client.pauseAsync(TASK_ID).get(10, TimeUnit.SECONDS)
+    );
+
+    Assertions.assertInstanceOf(TaskPublishingException.class, e.getCause());
   }
 
   @Test
