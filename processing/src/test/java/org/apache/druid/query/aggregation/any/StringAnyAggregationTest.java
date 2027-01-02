@@ -78,6 +78,21 @@ public class StringAnyAggregationTest
   }
 
   @Test
+  public void testStringAnyRespectsUtf8ByteLimit()
+  {
+    // A, 水 and 🙂 need one, three and four UTF-8 bytes respectively.
+    final String[] expected = {"", "A", "A", "A", "A水", "A水", "A水", "A水", "A水🙂"};
+    for (int limit = 0; limit < expected.length; limit++) {
+      final TestObjectColumnSelector<String> selector = new TestObjectColumnSelector<>(new String[]{"A水🙂", "next"});
+      final StringAnyAggregator agg = new StringAnyAggregator(selector, limit, true);
+      agg.aggregate();
+      selector.increment();
+      agg.aggregate();
+      Assertions.assertEquals(expected[limit], agg.get(), "maxStringBytes = " + limit);
+    }
+  }
+
+  @Test
   public void testStringAnyAggregatorWithNullFirst()
   {
     valueSelector = new TestObjectColumnSelector<>(stringsWithNullFirst);

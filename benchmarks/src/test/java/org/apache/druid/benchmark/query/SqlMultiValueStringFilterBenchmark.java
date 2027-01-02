@@ -25,10 +25,9 @@ import com.google.common.collect.Maps;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.QueryContexts;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.lookup.ImmutableLookupMap;
 import org.apache.druid.query.lookup.LookupExtractor;
-import org.apache.druid.sql.calcite.planner.PlannerConfig;
-import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Measurement;
 import org.openjdk.jmh.annotations.Param;
@@ -44,7 +43,7 @@ import java.util.Map;
  * Benchmark for the multi-value string filtering functions MV_FILTER_ONLY, MV_FILTER_NONE, MV_FILTER_REGEX, and
  * MV_FILTER_PREFIX applied to expressions (LOOKUP, SUBSTRING, REGEXP_EXTRACT) of multi-value string columns, comparing
  * the plain expression plan with the specialized filtering virtual column plan (with an expression virtual column
- * delegate), and with the extractionFn plan used when {@link PlannerContext#CTX_SQL_USE_EXTRACTION_FNS} is set.
+ * delegate), and with the extractionFn plan used when {@link QueryContextParameters#SQL_USE_EXTRACTION_FNS} is set.
  */
 @State(Scope.Benchmark)
 @Fork(value = 1)
@@ -156,7 +155,7 @@ public class SqlMultiValueStringFilterBenchmark extends SqlBaseQueryBenchmark
   private String query;
 
   /**
-   * expression: plain expression virtual columns, forced with {@link PlannerConfig#CTX_KEY_FORCE_EXPRESSION_VIRTUAL_COLUMNS}
+   * expression: plain expression virtual columns, forced with {@link QueryContextParameters#FORCE_EXPRESSION_VIRTUAL_COLUMNS}
    * specialized: default planning, specialized filtering virtual columns with an expression virtual column delegate
    * extractionFn: specialized filtering virtual columns with an extractionFn delegate dimension spec
    */
@@ -186,10 +185,10 @@ public class SqlMultiValueStringFilterBenchmark extends SqlBaseQueryBenchmark
         ImmutableMap.<String, Object>builder().putAll(super.getContext());
     switch (plan) {
       case "expression":
-        builder.put(PlannerConfig.CTX_KEY_FORCE_EXPRESSION_VIRTUAL_COLUMNS, true);
+        builder.put(QueryContextParameters.FORCE_EXPRESSION_VIRTUAL_COLUMNS.getName(), true);
         break;
       case "extractionFn":
-        builder.put(PlannerContext.CTX_SQL_USE_EXTRACTION_FNS, true);
+        builder.put(QueryContextParameters.SQL_USE_EXTRACTION_FNS.getName(), true);
         break;
       default:
         break;

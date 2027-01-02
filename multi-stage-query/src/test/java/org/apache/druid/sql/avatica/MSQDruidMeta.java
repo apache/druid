@@ -26,7 +26,6 @@ import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
 import org.apache.calcite.avatica.Meta;
 import org.apache.calcite.rel.type.RelDataType;
-import org.apache.commons.lang3.RegExUtils;
 import org.apache.druid.guice.LazySingleton;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.msq.guice.MultiStageQuery;
@@ -139,9 +138,9 @@ public class MSQDruidMeta extends DruidMeta
   private String maskMSQPlan(String str, String taskId)
   {
     Pattern taskIdPattern = Pattern.compile(Pattern.quote(taskId));
-    str = RegExUtils.replaceAll(str, taskIdPattern, "<taskId>");
+    str = taskIdPattern.matcher(str).replaceAll("<taskId>");
     for (Entry<Pattern, String> entry : REPLACEMENT_MAP.entrySet()) {
-      str = RegExUtils.replaceAll(str, entry.getKey(), entry.getValue());
+      str = entry.getKey().matcher(str).replaceAll(entry.getValue());
     }
     return str;
   }

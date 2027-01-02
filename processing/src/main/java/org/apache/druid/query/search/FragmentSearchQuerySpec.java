@@ -21,6 +21,7 @@ package org.apache.druid.query.search;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.lang3.Strings;
 import org.apache.druid.java.util.common.StringUtils;
 
 import javax.annotation.Nullable;
@@ -85,7 +86,7 @@ public class FragmentSearchQuerySpec implements SearchQuerySpec
       return containsAny(target, dimVal);
     }
     for (String search : target) {
-      if (!org.apache.commons.lang3.StringUtils.containsIgnoreCase(dimVal, search)) {
+      if (!Strings.CI.contains(dimVal, search)) {
         return false;
       }
     }

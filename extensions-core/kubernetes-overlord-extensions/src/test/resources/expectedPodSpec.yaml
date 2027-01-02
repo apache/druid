@@ -27,6 +27,10 @@ spec:
           env:
             - name: "druid_monitoring_monitors"
               value: '["org.apache.druid.java.util.metrics.JvmMonitor"]'
+            - name: "druid_indexer_task_encapsulatedTask"
+              value: "true"
+            - name: "druid_indexer_runner_type"
+              value: "k8s"
             - name: "TASK_DIR"
               value: "/tmp"
             - name: "TASK_JSON"

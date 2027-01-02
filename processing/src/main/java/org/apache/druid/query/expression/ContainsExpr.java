@@ -20,6 +20,7 @@
 package org.apache.druid.query.expression;
 
 import com.google.common.collect.ImmutableList;
+import org.apache.commons.lang3.Strings;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.math.expr.Expr;
@@ -96,7 +97,7 @@ class ContainsExpr extends ExprMacroTable.BaseScalarMacroFunctionExpr
     if (caseSensitive) {
       return s -> s.contains(searchString);
     } else {
-      return s -> org.apache.commons.lang3.StringUtils.containsIgnoreCase(s, searchString);
+      return s -> Strings.CI.contains(s, searchString);
     }
   }
 }

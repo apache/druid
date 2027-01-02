@@ -228,7 +228,7 @@ public class CachingQueryRunnerTest extends InitializedNullHandlingTest
         .build();
     final QueryToolChest toolchest = new TopNQueryQueryToolChest(new TopNQueryConfig());
     final CacheStrategy cacheStrategy = toolchest.getCacheStrategy(query, null);
-    final byte[] cacheKeyPrefix = RandomUtils.nextBytes(10);
+    final byte[] cacheKeyPrefix = RandomUtils.secure().randomBytes(10);
 
     // Cache results under the key for the whole segment, as a query covering all of it would.
     final Cache cache = MapCache.create(1024 * 1024);
@@ -373,7 +373,7 @@ public class CachingQueryRunnerTest extends InitializedNullHandlingTest
       }
     };
 
-    byte[] keyPrefix = RandomUtils.nextBytes(10);
+    final byte[] keyPrefix = RandomUtils.secure().randomBytes(10);
     CachingQueryRunner runner = makeCachingQueryRunner(
         keyPrefix,
         cache,
@@ -423,7 +423,7 @@ public class CachingQueryRunnerTest extends InitializedNullHandlingTest
   ) throws IOException
   {
 
-    byte[] cacheKeyPrefix = RandomUtils.nextBytes(10);
+    final byte[] cacheKeyPrefix = RandomUtils.secure().randomBytes(10);
 
     CacheStrategy cacheStrategy = toolchest.getCacheStrategy(query, null);
     Cache.NamedKey cacheKey = CacheUtil.computeSegmentCacheKey(

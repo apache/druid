@@ -132,7 +132,7 @@ public class MemoryBoundLinkedBlockingQueue<T>
       throws InterruptedException
   {
     Preconditions.checkNotNull(buffer);
-    boolean signalNotFull = false;
+    boolean signalPending = false;
     try {
       long deadline = System.nanoTime() + unit.toNanos(timeout);
       int added = 0;
@@ -143,19 +143,23 @@ public class MemoryBoundLinkedBlockingQueue<T>
           break;
         }
         currentMemory.addAndGet(-e.getSize());
-        signalNotFull = true;
+        signalPending = true;
         buffer.add(e);
         ++added;
         bytesAdded += e.getSize();
         e = queue.peek();
-        if (e != null && (bytesAdded + e.getSize()) > bytesToDrain) {
+        if (e == null) {
+          // The next poll may wait for a producer that needs the space we just freed.
+          signalNotFull();
+          signalPending = false;
+        } else if (bytesAdded + e.getSize() > bytesToDrain) {
           break;
         }
       }
       return added;
     }
     finally {
-      if (signalNotFull) {
+      if (signalPending) {
         signalNotFull();
       }
     }

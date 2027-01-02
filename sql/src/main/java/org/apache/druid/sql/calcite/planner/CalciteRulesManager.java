@@ -92,18 +92,6 @@ import java.util.Set;
 
 public class CalciteRulesManager
 {
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_PLANNER_BLOAT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String BLOAT_PROPERTY = "sqlPlannerBloat";
-
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_PLANNER_BLOAT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_BLOAT = 1000;
-
   private static final Logger log = new Logger(CalciteRulesManager.class);
 
   public static final int DRUID_CONVENTION_RULES = 0;

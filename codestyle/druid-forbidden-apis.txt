@@ -91,6 +91,53 @@ org.apache.calcite.rel.convert.ConverterRule#<init>(java.lang.Class,java.util.fu
 org.apache.calcite.rel.convert.ConverterRule#<init>(java.lang.Class,com.google.common.base.Predicate,org.apache.calcite.plan.RelTrait,org.apache.calcite.plan.RelTrait,org.apache.calcite.tools.RelBuilderFactory,java.lang.String)
 
 org.apache.commons.lang3.ObjectUtils#defaultIfNull(java.lang.Object, java.lang.Object) @ Use ObjectUtils#getIfNull(java.lang.Object, java.lang.Object) instead
+org.apache.commons.lang3.RegExUtils#replaceAll(java.lang.String,java.util.regex.Pattern,java.lang.String) @ Use Pattern.matcher(text).replaceAll(replacement), or RegExUtils.replaceAll(CharSequence, Pattern, String) for null-safe handling
+org.apache.commons.lang3.StringUtils#containsIgnoreCase(java.lang.CharSequence,java.lang.CharSequence) @ Use Strings.CI.contains instead
+org.apache.commons.lang3.StringUtils#removeStart(java.lang.String,java.lang.String) @ Use Strings.CS.removeStart instead
+
+@defaultMessage Use RandomUtils.secure(), secureStrong(), or insecure() and the corresponding random method instead
+org.apache.commons.lang3.RandomUtils#nextBoolean()
+org.apache.commons.lang3.RandomUtils#nextBytes(int)
+org.apache.commons.lang3.RandomUtils#nextDouble()
+org.apache.commons.lang3.RandomUtils#nextDouble(double,double)
+org.apache.commons.lang3.RandomUtils#nextFloat()
+org.apache.commons.lang3.RandomUtils#nextFloat(float,float)
+org.apache.commons.lang3.RandomUtils#nextInt()
+org.apache.commons.lang3.RandomUtils#nextInt(int,int)
+org.apache.commons.lang3.RandomUtils#nextLong()
+org.apache.commons.lang3.RandomUtils#nextLong(long,long)
+
+@defaultMessage Use RandomStringUtils.secure(), secureStrong(), or insecure() and the corresponding next method instead
+org.apache.commons.lang3.RandomStringUtils#random(int)
+org.apache.commons.lang3.RandomStringUtils#random(int,boolean,boolean)
+org.apache.commons.lang3.RandomStringUtils#random(int,char[])
+org.apache.commons.lang3.RandomStringUtils#random(int,int,int,boolean,boolean)
+org.apache.commons.lang3.RandomStringUtils#random(int,int,int,boolean,boolean,char[])
+org.apache.commons.lang3.RandomStringUtils#random(int,java.lang.String)
+org.apache.commons.lang3.RandomStringUtils#randomAlphabetic(int)
+org.apache.commons.lang3.RandomStringUtils#randomAlphabetic(int,int)
+org.apache.commons.lang3.RandomStringUtils#randomAlphanumeric(int)
+org.apache.commons.lang3.RandomStringUtils#randomAlphanumeric(int,int)
+org.apache.commons.lang3.RandomStringUtils#randomAscii(int)
+org.apache.commons.lang3.RandomStringUtils#randomAscii(int,int)
+org.apache.commons.lang3.RandomStringUtils#randomGraph(int)
+org.apache.commons.lang3.RandomStringUtils#randomGraph(int,int)
+org.apache.commons.lang3.RandomStringUtils#randomNumeric(int)
+org.apache.commons.lang3.RandomStringUtils#randomNumeric(int,int)
+org.apache.commons.lang3.RandomStringUtils#randomPrint(int)
+org.apache.commons.lang3.RandomStringUtils#randomPrint(int,int)
+
+@defaultMessage Use get() or the primitive value method instead
+org.apache.commons.lang3.mutable.Mutable#getValue()
+org.apache.commons.lang3.mutable.MutableBoolean#getValue()
+org.apache.commons.lang3.mutable.MutableByte#getValue()
+org.apache.commons.lang3.mutable.MutableDouble#getValue()
+org.apache.commons.lang3.mutable.MutableFloat#getValue()
+org.apache.commons.lang3.mutable.MutableInt#getValue()
+org.apache.commons.lang3.mutable.MutableLong#getValue()
+org.apache.commons.lang3.mutable.MutableObject#getValue()
+org.apache.commons.lang3.mutable.MutableShort#getValue()
+
 org.apache.commons.io.Charsets @ Use java.nio.charset.StandardCharsets instead
 org.apache.commons.io.FileUtils#getTempDirectory() @ Use org.junit.rules.TemporaryFolder for tests instead
 org.apache.commons.io.FileUtils#deleteDirectory(java.io.File) @ Use org.apache.druid.java.util.common.FileUtils#deleteDirectory()

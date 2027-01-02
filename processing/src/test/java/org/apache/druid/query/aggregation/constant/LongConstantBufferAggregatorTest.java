@@ -35,7 +35,7 @@ public class LongConstantBufferAggregatorTest
   @BeforeEach
   public void setup()
   {
-    randomVal = RandomUtils.nextLong();
+    randomVal = RandomUtils.secure().randomLong();
     aggregator = new LongConstantBufferAggregator(randomVal);
     // mark byteBuffer null to verify no methods ever get called on it.
     byteBuffer = null;

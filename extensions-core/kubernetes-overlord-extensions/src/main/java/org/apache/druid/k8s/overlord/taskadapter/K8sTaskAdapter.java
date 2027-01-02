@@ -43,6 +43,7 @@ import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InternalServerError;
 import org.apache.druid.indexing.common.config.TaskConfig;
@@ -60,6 +61,7 @@ import org.apache.druid.k8s.overlord.common.PeonCommandContext;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.tasklogs.TaskLogs;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -95,6 +97,7 @@ public abstract class K8sTaskAdapter implements TaskAdapter
   protected final DruidNode node;
   protected final ObjectMapper mapper;
   protected final TaskLogs taskLogs;
+  protected final String overlordRunnerType;
 
   public K8sTaskAdapter(
       KubernetesClientApi client,
@@ -119,6 +122,31 @@ public abstract class K8sTaskAdapter implements TaskAdapter
       TaskLogs taskLogs
   )
   {
+    this(
+        podSourceClient,
+        podSourceNamespace,
+        client,
+        taskRunnerConfig,
+        taskConfig,
+        node,
+        mapper,
+        taskLogs,
+        null
+    );
+  }
+
+  public K8sTaskAdapter(
+      KubernetesClientApi podSourceClient,
+      String podSourceNamespace,
+      KubernetesClientApi client,
+      KubernetesTaskRunnerConfig taskRunnerConfig,
+      TaskConfig taskConfig,
+      DruidNode node,
+      ObjectMapper mapper,
+      TaskLogs taskLogs,
+      @Nullable String overlordRunnerType
+  )
+  {
     this.client = client;
     this.podSourceClient = podSourceClient;
     this.podSourceNamespace = podSourceNamespace;
@@ -127,6 +155,7 @@ public abstract class K8sTaskAdapter implements TaskAdapter
     this.node = node;
     this.mapper = mapper;
     this.taskLogs = taskLogs;
+    this.overlordRunnerType = PeonRequiredProperties.resolveRunnerType(overlordRunnerType);
   }
 
   @Override
@@ -175,6 +204,12 @@ public abstract class K8sTaskAdapter implements TaskAdapter
   public String getPodSourceNamespace()
   {
     return podSourceNamespace;
+  }
+
+  @VisibleForTesting
+  public String getOverlordRunnerType()
+  {
+    return overlordRunnerType;
   }
 
   @Override
@@ -251,7 +286,7 @@ public abstract class K8sTaskAdapter implements TaskAdapter
     Long result = null;
     Optional<String> lastHeapValue = commands.stream().filter(x -> x.startsWith(qualifier)).reduce((x, y) -> y);
     if (lastHeapValue.isPresent()) {
-      result = HumanReadableBytes.parse(StringUtils.removeStart(lastHeapValue.get(), qualifier));
+      result = HumanReadableBytes.parse(Strings.CS.removeStart(lastHeapValue.get(), qualifier));
     }
     return Optional.ofNullable(result);
   }
@@ -301,6 +336,9 @@ public abstract class K8sTaskAdapter implements TaskAdapter
                                      .withValue(mapper.writeValueAsString(taskRunnerConfig.getPeonMonitors()))
                                      .build());
     }
+
+    // the env is copied from the Overlord's own pod, so it may already hold these properties
+    PeonRequiredProperties.applyToEnv(mainContainer.getEnv(), overlordRunnerType);
 
     List<EnvVar> envVars = Lists.newArrayList(
         new EnvVarBuilder()
@@ -486,6 +524,7 @@ public abstract class K8sTaskAdapter implements TaskAdapter
                      node.isEnableTlsPort()
                  )
     );
+    PeonRequiredProperties.applyToJavaOpts(javaOpts, overlordRunnerType);
     return javaOpts;
   }
 

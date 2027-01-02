@@ -262,7 +262,7 @@ public class SinglePhaseParallelIndexTaskRunner extends ParallelIndexPhaseRunner
       segmentIdHolder.setValue(newSegmentId);
       return segmentIds;
     });
-    return segmentIdHolder.getValue();
+    return segmentIdHolder.get();
   }
 
   NonnullPair<Interval, String> findIntervalAndVersion(DateTime timestamp, LockGranularity granularity) throws IOException

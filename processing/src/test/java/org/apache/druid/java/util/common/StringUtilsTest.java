@@ -329,9 +329,25 @@ public class StringUtilsTest
     Assertions.assertEquals("smile 🙂 for", StringUtils.fastLooseChop("smile 🙂 for the camera", 12));
     Assertions.assertEquals("smile 🙂 ", StringUtils.fastLooseChop("smile 🙂 for the camera", 9));
     Assertions.assertEquals("smile 🙂", StringUtils.fastLooseChop("smile 🙂 for the camera", 8));
-    Assertions.assertEquals("smile \uD83D", StringUtils.fastLooseChop("smile 🙂 for the camera", 7));
+    Assertions.assertEquals("smile ", StringUtils.fastLooseChop("smile 🙂 for the camera", 7));
     Assertions.assertEquals("smile ", StringUtils.fastLooseChop("smile 🙂 for the camera", 6));
     Assertions.assertEquals("smile", StringUtils.fastLooseChop("smile 🙂 for the camera", 5));
+  }
+
+  @Test
+  public void testFastLooseChopPreservesFinalUtf8Prefix()
+  {
+    // String first and last pre-truncate during aggregation and apply the byte limit on read.
+    for (final String value : new String[]{"🚀", "a🚀b", "水🚀", "a\uD83Db"}) {
+      final int byteLength = StringUtils.toUtf8(value).length;
+      for (int limit = 0; limit <= byteLength; limit++) {
+        Assertions.assertEquals(
+            StringUtils.chop(value, limit),
+            StringUtils.chop(StringUtils.fastLooseChop(value, limit), limit),
+            "Input: " + value + ", limit: " + limit
+        );
+      }
+    }
   }
 
   @Test

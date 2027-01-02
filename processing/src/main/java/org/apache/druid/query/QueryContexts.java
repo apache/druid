@@ -27,7 +27,6 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Numbers;
 import org.apache.druid.java.util.common.StringUtils;
-import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.context.QueryContextParameter;
 import org.apache.druid.query.context.QueryContextParameters;
 
@@ -48,41 +47,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String FINALIZE_KEY = "finalize";
-  /**
-   * @deprecated Use {@link QueryContextParameters#ENABLE_PARALLEL_MERGE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String BROKER_PARALLEL_MERGE_KEY = "enableParallelMerge";
-  /**
-   * @deprecated Use {@link QueryContextParameters#PARALLEL_MERGE_INITIAL_YIELD_ROWS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String BROKER_PARALLEL_MERGE_INITIAL_YIELD_ROWS_KEY = "parallelMergeInitialYieldRows";
-  /**
-   * @deprecated Use {@link QueryContextParameters#PARALLEL_MERGE_SMALL_BATCH_ROWS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String BROKER_PARALLEL_MERGE_SMALL_BATCH_ROWS_KEY = "parallelMergeSmallBatchRows";
-  /**
-   * @deprecated Use {@link QueryContextParameters#PARALLEL_MERGE_PARALLELISM} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String BROKER_PARALLELISM = "parallelMergeParallelism";
-  /**
-   * @deprecated Use {@link QueryContextParameters#VECTORIZE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String VECTORIZE_KEY = "vectorize";
-  /**
-   * @deprecated Use {@link QueryContextParameters#VECTORIZE_VIRTUAL_COLUMNS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String VECTORIZE_VIRTUAL_COLUMNS_KEY = "vectorizeVirtualColumns";
-  /**
-   * @deprecated Use {@link QueryContextParameters#VECTOR_SIZE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String VECTOR_SIZE_KEY = "vectorSize";
   /**
    * @deprecated Use {@link QueryContextParameters#USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY} instead.
    */
@@ -119,24 +83,6 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String MAX_NUMERIC_IN_FILTERS = "maxNumericInFilters";
   /**
-   * @deprecated Use {@link QueryContextParameters#CURSOR_AUTO_ARRANGE_FILTERS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CURSOR_AUTO_ARRANGE_FILTERS = "cursorAutoArrangeFilters";
-  /**
-   * @deprecated Use {@link QueryContextParameters#CLONE_QUERY_MODE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CLONE_QUERY_MODE = "cloneQueryMode";
-  /**
-   * This flag controls whether {@link AggregatorFactory#optimizeForSegment(PerSegmentQueryOptimizationContext)}
-   * is used. It is undocumented because its main purpose is to help developers debug issues with the optimizations.
-   *
-   * @deprecated Use {@link QueryContextParameters#OPTIMIZE_AGGREGATORS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String OPTIMIZE_AGGREGATORS_KEY = "optimizeAggregators";
-  /**
    * This flag controls whether a SQL join query with left scan should be attempted to be run as direct table access
    * instead of being wrapped inside a query. With direct table access enabled, Druid can push down the join operation to
    * data servers.
@@ -150,16 +96,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String USE_FILTER_CNF_KEY = "useFilterCNF";
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_CACHE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String USE_CACHE_KEY = "useCache";
-  /**
-   * @deprecated Use {@link QueryContextParameters#SECONDARY_PARTITION_PRUNING} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String SECONDARY_PARTITION_PRUNING_KEY = "secondaryPartitionPruning";
   /**
    * @deprecated Use {@link QueryContextParameters#BY_SEGMENT} instead.
    */
@@ -186,21 +122,6 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String TIME_BOUNDARY_PLANNING_KEY = "enableTimeBoundaryPlanning";
   /**
-   * @deprecated Use {@link QueryContextParameters#POPULATE_CACHE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String POPULATE_CACHE_KEY = "populateCache";
-  /**
-   * @deprecated Use {@link QueryContextParameters#POPULATE_RESULT_LEVEL_CACHE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String POPULATE_RESULT_LEVEL_CACHE_KEY = "populateResultLevelCache";
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_RESULT_LEVEL_CACHE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String USE_RESULT_LEVEL_CACHE_KEY = "useResultLevelCache";
-  /**
    * @deprecated Use {@link QueryContextParameters#SERIALIZE_DATE_TIME_AS_LONG} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
@@ -215,22 +136,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String MIN_TOP_N_THRESHOLD = "minTopNThreshold";
-  /**
-   * @deprecated Use {@link QueryContextParameters#CATALOG_VALIDATION_ENABLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CATALOG_VALIDATION_ENABLED = "catalogValidationEnabled";
-  /**
-   * This flag controls whether the topN engine can use the 'pooled' algorithm when query granularity is set to
-   * anything other than 'ALL' and the cardinality + number of aggregators would require more size than is available
-   * in the buffers and so must reset the cursor to use multiple passes. This is likely slower than the default
-   * behavior of falling back to heap memory, but less dangerous since too large of a query can cause the heap to run
-   * out of memory.
-   *
-   * @deprecated Use {@link QueryContextParameters#USE_TOPN_MULTI_PASS_POOLED_QUERY_GRANULARITY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String TOPN_USE_MULTI_PASS_POOLED_QUERY_GRANULARITY = "useTopNMultiPassPooledQueryGranularity";
   /**
    * Context parameter to enable/disable the extended filtered sum rewrite logic.
    *
@@ -250,34 +155,6 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String EXTENDED_FILTERED_SUM_REWRITE_ENABLED = "extendedFilteredSumRewrite";
 
-
-  // projection context keys
-  /**
-   * @deprecated Use {@link QueryContextParameters#NO_PROJECTIONS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String NO_PROJECTIONS = "noProjections";
-  /**
-   * @deprecated Use {@link QueryContextParameters#FORCE_PROJECTIONS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String FORCE_PROJECTION = "forceProjections";
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_PROJECTION} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String USE_PROJECTION = "useProjection";
-
-  /**
-   * Overrides the {@link org.apache.druid.segment.loading.AcquireMode} an engine uses to acquire segments from the
-   * segment cache; see {@link QueryContext#getSegmentAcquireMode}. Intended for testing, debugging, and performance
-   * comparison.
-   *
-   * @deprecated Use {@link QueryContextParameters#SEGMENT_ACQUIRE_MODE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String SEGMENT_ACQUIRE_MODE = "segmentAcquireMode";
-
   // SQL query context keys
   /**
    * @deprecated Use {@link QueryContextParameters#SQL_STRINGIFY_ARRAYS} instead.
@@ -293,22 +170,6 @@ public class QueryContexts
   public static final String CTX_FULL_REPORT = "fullReport";
 
   /**
-   * @deprecated Use {@link QueryContextParameters#PLANNER_STRATEGY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_NATIVE_QUERY_SQL_PLANNING_MODE = "plannerStrategy";
-  /**
-   * @deprecated Use {@link PlannerStrategy#COUPLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String NATIVE_QUERY_SQL_PLANNING_MODE_COUPLED = "COUPLED";
-  /**
-   * @deprecated Use {@link PlannerStrategy#DECOUPLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String NATIVE_QUERY_SQL_PLANNING_MODE_DECOUPLED = "DECOUPLED";
-
-  /**
    * @deprecated Use {@link QueryContextParameters#REALTIME_SEGMENTS_MODE} instead.
    */
   @Deprecated(since = "38.0.0", forRemoval = true)
@@ -319,66 +180,13 @@ public class QueryContexts
   @Deprecated(since = "38.0.0", forRemoval = true)
   public static final boolean DEFAULT_REALTIME_SEGMENTS_ONLY = false;
 
-  /**
-   * @deprecated Use {@link QueryContextParameters#PREPLANNED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_PREPLANNED = "prePlanned";
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#PREPLANNED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_PREPLANNED = true;
-
   // Defaults
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#BY_SEGMENT} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_BY_SEGMENT = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#POPULATE_CACHE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_POPULATE_CACHE = true;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#USE_CACHE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_USE_CACHE = true;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#POPULATE_RESULT_LEVEL_CACHE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_POPULATE_RESULTLEVEL_CACHE = true;
-  /**
-   * @deprecated Use the declared default of
-   * {@link QueryContextParameters#USE_RESULT_LEVEL_CACHE} instead, for example
-   * {@link QueryContext#getOrDefault(QueryContextParameter)}.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_USE_RESULTLEVEL_CACHE = true;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#VECTORIZE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final Vectorize DEFAULT_VECTORIZE = Vectorize.TRUE;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#VECTORIZE_VIRTUAL_COLUMNS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final Vectorize DEFAULT_VECTORIZE_VIRTUAL_COLUMN = Vectorize.TRUE;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#VECTOR_SIZE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_VECTOR_SIZE = 512;
   public static final long NO_TIMEOUT = 0;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_PARALLEL_MERGE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_ENABLE_PARALLEL_MERGE = true;
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_JOIN_FILTER_PUSH_DOWN} instead.
    */
@@ -394,11 +202,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_ENABLE_JOIN_FILTER_REWRITE_VALUE_COLUMN_FILTERS = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#CLONE_QUERY_MODE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final CloneQueryMode DEFAULT_CLONE_QUERY_MODE = CloneQueryMode.EXCLUDECLONES;
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#ENABLE_REWRITE_JOIN_TO_FILTER} instead.
    */
@@ -420,11 +223,6 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_USE_FILTER_CNF = false;
   /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SECONDARY_PARTITION_PRUNING} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_SECONDARY_PARTITION_PRUNING = true;
-  /**
    * @deprecated Use the declared default of {@link QueryContextParameters#IN_SUB_QUERY_THRESHOLD} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
@@ -445,11 +243,6 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_ENABLE_TIME_BOUNDARY_PLANNING = false;
   /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#CATALOG_VALIDATION_ENABLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_CATALOG_VALIDATION_ENABLED = true;
-  /**
    * @deprecated The default of {@link QueryContextParameters#USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY} is the value of the
    * {@code druid.server.http.useNestedForUnknownTypeInSubquery} runtime property.
    */
@@ -460,11 +253,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_EXTENDED_FILTERED_SUM_REWRITE_ENABLED = true;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#OPTIMIZE_AGGREGATORS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_OPTIMIZE_AGGREGATORS = true;
   /**
    * @deprecated Use the declared default of {@link QueryContextParameters#FULL_REPORT} instead.
    */
