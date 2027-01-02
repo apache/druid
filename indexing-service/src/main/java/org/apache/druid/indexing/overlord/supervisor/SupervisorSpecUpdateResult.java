@@ -43,6 +43,11 @@ public final class SupervisorSpecUpdateResult
     return modified;
   }
 
+  public SupervisorSpecUpdateAction getAction()
+  {
+    return action;
+  }
+
   public boolean isRestarted()
   {
     return action != SupervisorSpecUpdateAction.NONE;

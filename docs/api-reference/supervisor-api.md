@@ -2545,6 +2545,170 @@ The response includes the following fields:
 - `modified`: A boolean indicating whether the submitted spec was different from the existing spec and was persisted as a new version.
 - `restarted`: A boolean indicating whether the supervisor was restarted. When `skipRestartIfUnmodified` is set to `true` and the supervisor spec is unchanged, this field will be `false`; otherwise, it will be `true`.
 
+### Validate a supervisor spec
+
+Validates a supervisor spec without applying it. Druid applies the same validation rules as when you [create or update a supervisor](#create-or-update-a-supervisor) with the default `skipRestartIfUnmodified`, but does not persist the spec or create, start, or restart the supervisor.
+
+#### URL
+
+`POST` `/druid/indexer/v1/supervisor/validate`
+
+#### Responses
+
+<Tabs>
+
+<TabItem value="1" label="200 SUCCESS">
+
+
+*Successfully validated the supervisor spec*
+
+</TabItem>
+<TabItem value="2" label="400 BAD REQUEST">
+
+
+*Invalid supervisor spec*
+
+</TabItem>
+<TabItem value="3" label="415 UNSUPPORTED MEDIA TYPE">
+
+
+*Request body content type is not in JSON format*
+
+</TabItem>
+</Tabs>
+
+---
+
+#### Sample request
+
+The following example validates a supervisor spec for Kafka with a `social_media` datasource and `social_media` topic.
+
+<Tabs>
+
+<TabItem value="4" label="cURL">
+
+
+```shell
+curl "http://ROUTER_IP:ROUTER_PORT/druid/indexer/v1/supervisor/validate" \
+--header 'Content-Type: application/json' \
+--data '{
+    "type": "kafka",
+    "spec": {
+        "ioConfig": {
+            "type": "kafka",
+            "consumerProperties": {
+                "bootstrap.servers": "localhost:9094"
+            },
+            "topic": "social_media",
+            "inputFormat": {
+                "type": "json"
+            },
+            "useEarliestOffset": true
+        },
+        "tuningConfig": {
+            "type": "kafka"
+        },
+        "dataSchema": {
+            "dataSource": "social_media",
+            "timestampSpec": {
+                "column": "__time",
+                "format": "iso"
+            },
+            "dimensionsSpec": {
+                "dimensions": [
+                    "username",
+                    "post_title"
+                ]
+            },
+            "granularitySpec": {
+                "queryGranularity": "none",
+                "rollup": false,
+                "segmentGranularity": "hour"
+            }
+        }
+    }
+}'
+```
+
+</TabItem>
+<TabItem value="5" label="HTTP">
+
+
+```HTTP
+POST /druid/indexer/v1/supervisor/validate HTTP/1.1
+Host: http://ROUTER_IP:ROUTER_PORT
+Content-Type: application/json
+
+{
+    "type": "kafka",
+    "spec": {
+        "ioConfig": {
+            "type": "kafka",
+            "consumerProperties": {
+                "bootstrap.servers": "localhost:9094"
+            },
+            "topic": "social_media",
+            "inputFormat": {
+                "type": "json"
+            },
+            "useEarliestOffset": true
+        },
+        "tuningConfig": {
+            "type": "kafka"
+        },
+        "dataSchema": {
+            "dataSource": "social_media",
+            "timestampSpec": {
+                "column": "__time",
+                "format": "iso"
+            },
+            "dimensionsSpec": {
+                "dimensions": [
+                    "username",
+                    "post_title"
+                ]
+            },
+            "granularitySpec": {
+                "queryGranularity": "none",
+                "rollup": false,
+                "segmentGranularity": "hour"
+            }
+        }
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+#### Sample response
+
+<details>
+  <summary>View the response</summary>
+
+  ```json
+{
+    "id": "social_media",
+    "modified": true,
+    "restarted": true,
+    "spec": {
+        "type": "kafka",
+        "spec": {
+            "dataSchema": {
+                "dataSource": "social_media"
+            }
+        }
+    }
+}
+  ```
+</details>
+
+The response includes the following fields:
+- `id`: The supervisor ID.
+- `modified`: A boolean indicating whether the submitted spec is different from the existing spec.
+- `restarted`: A boolean indicating whether submitting the spec would restart the supervisor.
+- `spec`: The supervisor spec as Druid would persist it. The spec is abbreviated in this example.
+
 ### Suspend a running supervisor
 
 Suspends a single running supervisor. Returns the updated supervisor spec, where the `suspended` property is set to `true`. The suspended supervisor continues to emit logs and metrics.
