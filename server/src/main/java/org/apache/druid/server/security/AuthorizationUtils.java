@@ -34,6 +34,7 @@ import org.apache.druid.java.util.emitter.service.ServiceMetricEvent;
 import org.apache.druid.query.DataSource;
 import org.apache.druid.query.SystemTableDataSource;
 import org.apache.druid.query.policy.Policy;
+import org.apache.druid.server.initialization.jetty.RequestHeaderContextFilterHolder;
 
 import javax.annotation.Nullable;
 import javax.servlet.http.HttpServletRequest;
@@ -221,7 +222,8 @@ public class AuthorizationUtils
         service,
         request.getMethod(),
         request.getRequestURI(),
-        request.getQueryString()
+        request.getQueryString(),
+        RequestHeaderContextFilterHolder.contextFor(request)
     );
   }
 

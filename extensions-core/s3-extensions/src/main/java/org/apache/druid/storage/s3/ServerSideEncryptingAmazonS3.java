@@ -28,6 +28,7 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.query.context.RequestHeaders;
 import org.apache.druid.storage.s3.S3StorageDruidModule.AsyncHttpClientType;
 import org.apache.druid.storage.s3.output.S3ExportStorageProvider;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -35,6 +36,7 @@ import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.client.builder.SdkClientBuilder;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -88,6 +90,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -368,6 +371,12 @@ public class ServerSideEncryptingAmazonS3
           requestBuilder.grantFullControl(headerValue);
         }
       }
+      final Map<String, String> headers = RequestHeaders.current();
+      if (!headers.isEmpty()) {
+        requestBuilder.overrideConfiguration(
+            overrides -> overrides.putExecutionAttribute(S3RequestHeaderInterceptor.HEADERS, headers)
+        );
+      }
       PutObjectRequest decoratedRequest = serverSideEncryption.decorate(requestBuilder).build();
 
       UploadFileRequest uploadFileRequest = UploadFileRequest.builder()
@@ -503,6 +512,8 @@ public class ServerSideEncryptingAmazonS3
 
     clientBuilder.credentialsProvider(credentialsProvider);
     asyncClientBuilder.credentialsProvider(credentialsProvider);
+    addRequestHeaderInterceptor(clientBuilder);
+    addRequestHeaderInterceptor(asyncClientBuilder);
 
     // Build and wrap in ServerSideEncryptingAmazonS3
     return ServerSideEncryptingAmazonS3.builder()
@@ -512,6 +523,16 @@ public class ServerSideEncryptingAmazonS3
                                        .setIntermediateRoleConfig(intermediateRoleConfig)
                                        .setIntermediateRoleEndpointConfig(intermediateRoleEndpointConfig)
                                        .setOrigin(origin);
+  }
+
+  private static void addRequestHeaderInterceptor(final SdkClientBuilder<?, ?> builder)
+  {
+    if (RequestHeaders.isEnabled()) {
+      // The consumer overload replaces existing overrides, including the retry strategy.
+      builder.overrideConfiguration(
+          builder.overrideConfiguration().toBuilder().addExecutionInterceptor(new S3RequestHeaderInterceptor()).build()
+      );
+    }
   }
 
   /**
@@ -588,6 +609,8 @@ public class ServerSideEncryptingAmazonS3
     if (awsClientConfig != null) {
       stsBuilder.overrideConfiguration(retryOverride(awsClientConfig));
     }
+
+    addRequestHeaderInterceptor(stsBuilder);
 
     AssumeRoleRequest.Builder assumeRoleRequestBuilder =
         AssumeRoleRequest.builder().roleArn(assumeRoleArn).roleSessionName(roleSessionName).durationSeconds(3600);
