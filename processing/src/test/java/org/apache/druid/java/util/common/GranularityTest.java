@@ -20,6 +20,7 @@
 package org.apache.druid.java.util.common;
 
 import com.google.common.collect.ImmutableList;
+import org.apache.druid.java.util.common.granularity.DurationGranularity;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.java.util.common.granularity.Granularity;
 import org.apache.druid.java.util.common.granularity.GranularityType;
@@ -53,6 +54,57 @@ public class GranularityTest
   final Granularity MONTH = Granularities.MONTH;
   final Granularity YEAR = Granularities.YEAR;
   final Granularity ALL = Granularities.ALL;
+
+  @Test
+  public void testDurationWithOriginAcrossEpoch()
+  {
+    final DurationGranularity beforeEpoch = new DurationGranularity(10, -7);
+    final DurationGranularity afterEpoch = new DurationGranularity(10, 3);
+    for (long timestamp = -25; timestamp <= 25; timestamp++) {
+      final long expected = 3 + 10 * Math.floorDiv(timestamp - 3, 10);
+      Assertions.assertEquals(expected, beforeEpoch.bucketStart(timestamp));
+      Assertions.assertEquals(expected, afterEpoch.bucketStart(timestamp));
+    }
+    Assertions.assertEquals(-7, beforeEpoch.getOrigin().getMillis());
+  }
+
+  @Test
+  public void testDurationWithPositiveOriginAndNegativeTimestamp()
+  {
+    final DurationGranularity duration = new DurationGranularity(10, 7);
+    final DateTime timestamp = DateTimes.utc(-8);
+    Assertions.assertEquals(DateTimes.utc(-13), duration.bucketStart(timestamp));
+    Assertions.assertTrue(duration.bucket(timestamp).contains(timestamp));
+  }
+
+  @Test
+  public void testCompoundPeriodWithOriginAcrossEpoch()
+  {
+    final Period period = new Period("PT1M30S");
+    final Granularity beforeEpoch = new PeriodGranularity(period, DateTimes.utc(-70_000), DateTimeZone.UTC);
+    final Granularity afterEpoch = new PeriodGranularity(period, DateTimes.utc(70_000), DateTimeZone.UTC);
+    Assertions.assertEquals(20_000, beforeEpoch.bucketStart(80_000));
+    Assertions.assertEquals(-110_000, afterEpoch.bucketStart(-80_000));
+  }
+
+  @Test
+  public void testDurationAlignmentNearMinimumTimestamp()
+  {
+    final DurationGranularity duration = new DurationGranularity(10, 7);
+    final long start = Long.MIN_VALUE + 5;
+    Assertions.assertEquals(start, duration.bucketStart(start));
+    Assertions.assertTrue(duration.isAligned(Intervals.utc(start, start + 10)));
+    Assertions.assertFalse(duration.isAligned(Intervals.utc(start + 1, start + 11)));
+  }
+
+  @Test
+  public void testUnrepresentableBucketStart()
+  {
+    final Granularity duration = new DurationGranularity(10, 7);
+    final Granularity period = new PeriodGranularity(new Period("PT1M30S"), null, DateTimeZone.UTC);
+    Assertions.assertThrows(ArithmeticException.class, () -> duration.bucketStart(Long.MIN_VALUE));
+    Assertions.assertThrows(ArithmeticException.class, () -> period.bucketStart(Long.MIN_VALUE));
+  }
 
   @Test
   public void testHiveFormat()
