@@ -38,28 +38,27 @@ public class DroppingIterator<T> implements Iterator<T>
     this.numToDrop = numToDrop;
   }
 
-  @Override
-  public boolean hasNext()
+  private void dropIfNeeded()
   {
     if (!dropped) {
-      for (int i = 0; i < numToDrop; ++i) {
+      for (int i = 0; i < numToDrop && delegate.hasNext(); ++i) {
         delegate.next();
       }
       dropped = true;
     }
+  }
 
+  @Override
+  public boolean hasNext()
+  {
+    dropIfNeeded();
     return delegate.hasNext();
   }
 
   @Override
   public T next()
   {
-    if (!dropped) {
-      for (int i = 0; i < numToDrop; ++i) {
-        delegate.next();
-      }
-      dropped = true;
-    }
+    dropIfNeeded();
     return delegate.next();
   }
 

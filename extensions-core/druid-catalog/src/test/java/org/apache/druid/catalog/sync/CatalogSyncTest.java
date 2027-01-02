@@ -145,7 +145,11 @@ public class CatalogSyncTest
   public void testCached() throws CatalogException
   {
     populateCatalog();
-    CachedMetadataCatalog catalog = new CachedMetadataCatalog(storage, storage.schemaRegistry(), jsonMapper);
+    CachedMetadataCatalog catalog = new CachedMetadataCatalog(
+        storage,
+        storage.schemaRegistry(),
+        storage.tableRegistry()
+    );
     storage.register(catalog);
     verifyInitial(catalog);
     alterCatalog();
@@ -168,7 +172,7 @@ public class CatalogSyncTest
   public void testRemoteWithJson() throws CatalogException
   {
     populateCatalog();
-    MockCatalogSync sync = new MockCatalogSync(storage, jsonMapper);
+    MockCatalogSync sync = new MockCatalogSync(storage);
     MetadataCatalog catalog = sync.catalog();
     storage.register(sync);
     verifyInitial(catalog);

@@ -21,7 +21,6 @@ package org.apache.druid.iceberg.input;
 
 import com.google.common.collect.Maps;
 import org.apache.arrow.vector.FieldVector;
-import org.apache.druid.data.input.ColumnsFilter;
 import org.apache.druid.data.input.InputRow;
 import org.apache.druid.data.input.InputRowListPlusRawValues;
 import org.apache.druid.data.input.InputRowSchema;
@@ -237,25 +236,12 @@ public class IcebergArrowInputSourceReader implements InputSourceReader
     return scan;
   }
 
-  /** Projection authority is ColumnsFilter, not DimensionsSpec. Mirrors DeltaInputSource#pruneSchema. */
+  /** Projection authority is ColumnsFilter, not DimensionsSpec. See {@link IcebergProjection}. */
   @Nullable
   private List<String> projectedColumns(final Schema scanSchema)
   {
-    final ColumnsFilter filter = schema.getColumnsFilter();
-    final List<String> allColumns = scanSchema.columns().stream()
-                                         .map(Types.NestedField::name)
-                                         .collect(Collectors.toList());
-    final List<String> filtered = allColumns.stream()
-                                            .filter(filter::apply)
-                                            .collect(Collectors.toList());
-    if (filtered.equals(allColumns)) {
-      return null;
-    }
-    final String tsCol = schema.getTimestampSpec().getTimestampColumn();
-    if (tsCol != null && allColumns.contains(tsCol) && !filtered.contains(tsCol)) {
-      filtered.add(tsCol);
-    }
-    return filtered;
+    final List<Types.NestedField> required = IcebergProjection.requiredColumns(scanSchema, schema);
+    return required == null ? null : required.stream().map(Types.NestedField::name).collect(Collectors.toList());
   }
 
   private InputRow batchRowToInputRow(

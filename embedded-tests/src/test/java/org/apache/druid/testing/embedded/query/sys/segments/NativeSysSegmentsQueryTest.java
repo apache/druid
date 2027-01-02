@@ -22,6 +22,8 @@ package org.apache.druid.testing.embedded.query.sys.segments;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
+import org.apache.druid.client.DruidServer;
+import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.http.client.response.StatusResponseHolder;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.QueryContext;
@@ -64,6 +66,20 @@ public class NativeSysSegmentsQueryTest extends QueryTestBase
   public void beforeAll()
   {
     dataSource = ingestBasicData();
+    // Segment queryability can precede the Broker's replication metadata refresh.
+    cluster.callApi().waitForResult(
+        () -> cluster.runSql(
+            """
+            SELECT COUNT(*), COUNT(*) FILTER (WHERE replication_factor = %d)
+            FROM sys.segments
+            WHERE datasource = '%s'
+            """,
+            QueryContext.ofMap(QueryContextParameters.USE_DRUID_ENGINE_FOR_SYSTEM_TABLES, false),
+            DruidServer.DEFAULT_NUM_REPLICANTS,
+            StringUtils.escapeSql(dataSource)
+        ),
+        "10,10"::equals
+    ).withTimeoutMillis(100_000L).go();
   }
 
   @ParameterizedTest(name = "plannerStrategy = {0}")

@@ -45,10 +45,10 @@ public class TimestampParser
       final DateTimes.UtcFormatter parser = DateTimes.wrapFormatter(createAutoParser());
       return (String input) -> {
         Preconditions.checkArgument(!Strings.isNullOrEmpty(input), "null timestamp");
+        input = ParserUtils.stripQuotes(input);
 
         for (int i = 0; i < input.length(); i++) {
           if (input.charAt(i) < '0' || input.charAt(i) > '9') {
-            input = ParserUtils.stripQuotes(input);
             int lastIndex = input.lastIndexOf(' ');
             DateTimeZone timeZone = DateTimeZone.UTC;
             if (lastIndex > 0) {
@@ -106,9 +106,10 @@ public class TimestampParser
     if ("posix".equalsIgnoreCase(format)) {
       return input -> DateTimes.utc(TimeUnit.SECONDS.toMillis(input.longValue()));
     } else if ("micro".equalsIgnoreCase(format)) {
-      return input -> DateTimes.utc(TimeUnit.MICROSECONDS.toMillis(input.longValue()));
+      // Floor to the containing millisecond, including for timestamps just before the epoch.
+      return input -> DateTimes.utc(Math.floorDiv(input.longValue(), 1_000L));
     } else if ("nano".equalsIgnoreCase(format)) {
-      return input -> DateTimes.utc(TimeUnit.NANOSECONDS.toMillis(input.longValue()));
+      return input -> DateTimes.utc(Math.floorDiv(input.longValue(), 1_000_000L));
     } else if ("ruby".equalsIgnoreCase(format)) {
       return input -> DateTimes.utc(Double.valueOf(input.doubleValue() * 1000).longValue());
     } else {
