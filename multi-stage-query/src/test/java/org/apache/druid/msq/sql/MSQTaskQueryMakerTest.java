@@ -205,6 +205,7 @@ public class MSQTaskQueryMakerTest
     when(plannerContextMock.getLookupLoadingSpec()).thenReturn(LookupLoadingSpec.NONE);
     when(plannerContextMock.queryContext()).thenReturn(new QueryContext(ImmutableMap.of()));
     when(plannerContextMock.getSql()).thenReturn("stub a sql statement, ignore this value");
+    when(plannerContextMock.getMaskedSql()).thenReturn("stub a sql statement, ignore this value");
     when(plannerContextMock.getJsonMapper()).thenReturn(jsonMapper);
     when(plannerContextMock.getAuthenticationResult()).thenReturn(new AuthenticationResult(
         "someone",
