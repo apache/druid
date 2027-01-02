@@ -73,6 +73,7 @@ export const SpecDialog = React.memo(function SpecDialog(props: SpecDialogProps)
         className="spec-dialog-textarea"
         onChange={setSpec}
         showLineNumbers
+        showFoldGutter
         padding={10}
         value={spec}
         placeholder="{ JSON spec... }"

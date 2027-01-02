@@ -17,8 +17,10 @@
  */
 
 import { Button, ButtonGroup, Intent } from '@blueprintjs/core';
+import { unfoldAll } from '@codemirror/language';
+import type { EditorView } from '@codemirror/view';
 import * as JSONBig from 'json-bigint-native';
-import React from 'react';
+import React, { useRef } from 'react';
 
 import { Execution } from '../../druid-models';
 import { hjson } from '../../editor-languages/hjson';
@@ -26,7 +28,7 @@ import { useQueryManager } from '../../hooks';
 import { Api, AppToaster, UrlBaser } from '../../singletons';
 import { copyToClipboard, downloadFile } from '../../utils';
 import { ExecutionStagesPane } from '../../views/workbench-view/execution-stages-pane/execution-stages-pane';
-import { CodeEditor } from '../code-editor/code-editor';
+import { CodeEditor, collapseAll } from '../code-editor/code-editor';
 import { Loader } from '../loader/loader';
 
 import './show-json-or-stages.scss';
@@ -64,6 +66,9 @@ export const ShowJsonOrStages = React.memo(function ShowJsonOrStages(props: Show
   });
 
   const [jsonValue, execution] = jsonState.data || [''];
+  // Folding only changes what is shown: Copy, Download and View raw still use the full text
+  const editorRef = useRef<EditorView | undefined>(undefined);
+  const canFold = !jsonState.loading && !jsonState.error && !execution && Boolean(jsonValue);
   return (
     <div className="show-json-or-stages">
       <div className="top-actions">
@@ -95,6 +100,22 @@ export const ShowJsonOrStages = React.memo(function ShowJsonOrStages(props: Show
             }}
           />
           <Button
+            text="Collapse all"
+            variant="minimal"
+            disabled={!canFold}
+            onClick={() => {
+              if (editorRef.current) collapseAll(editorRef.current);
+            }}
+          />
+          <Button
+            text="Expand all"
+            variant="minimal"
+            disabled={!canFold}
+            onClick={() => {
+              if (editorRef.current) unfoldAll(editorRef.current);
+            }}
+          />
+          <Button
             text="View raw"
             disabled={!jsonValue}
             variant="minimal"
@@ -110,8 +131,10 @@ export const ShowJsonOrStages = React.memo(function ShowJsonOrStages(props: Show
           <ExecutionStagesPane execution={execution} />
         ) : (
           <CodeEditor
+            ref={editorRef}
             language={hjson()}
             readOnly
+            showFoldGutter
             value={(!jsonState.error ? jsonValue : jsonState.getErrorMessage()) ?? ''}
           />
         )}
