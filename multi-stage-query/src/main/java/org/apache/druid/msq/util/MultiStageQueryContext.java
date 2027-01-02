@@ -305,17 +305,6 @@ public class MultiStageQueryContext
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_MAX_NUM_SEGMENTS = "maxNumSegments";
   /**
-   * @deprecated Use {@link QueryContextParameters#START_TIME} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_START_TIME = "startTime";
-  /**
-   * The time that a query should time out. Value is an ISO8601 timestamp.
-   * @deprecated Use {@link QueryContextParameters#QUERY_DEADLINE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_QUERY_DEADLINE = "queryDeadline";
-  /**
    * Controls sort order within segments. Normally, this is the same as the overall order of the query (from the
    * CLUSTERED BY clause) but it can be overridden.
    * @deprecated Use {@link QueryContextParameters#SEGMENT_SORT_ORDER} instead.

@@ -96,12 +96,6 @@ import java.util.stream.Collectors;
 
 public class MSQTaskQueryMaker implements QueryMaker
 {
-  /**
-   * @deprecated Use {@link QueryContextParameters#USER} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String USER_KEY = "__user";
-
   private static final Granularity DEFAULT_SEGMENT_GRANULARITY = Granularities.ALL;
 
   private final IngestDestination targetDataSource;

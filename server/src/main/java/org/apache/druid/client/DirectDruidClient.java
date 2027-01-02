@@ -94,12 +94,6 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class DirectDruidClient<T> implements QueryRunner<T>
 {
-  /**
-   * @deprecated Use {@link QueryContextParameters#QUERY_FAIL_TIME} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String QUERY_FAIL_TIME = "queryFailTime";
-
   private static final Logger log = new Logger(DirectDruidClient.class);
   private static final int VAL_TO_REDUCE_REMAINING_RESPONSES = -1;
 

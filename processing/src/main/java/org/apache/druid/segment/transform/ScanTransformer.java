@@ -28,8 +28,8 @@ import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.query.DataSource;
-import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.UnnestDataSource;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.scan.ScanQuery;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.ColumnValueSelector;
@@ -109,7 +109,7 @@ public class ScanTransformer implements BaseTransformer
     // Offset and limit walk natural cursor order, so a non-time orderBy is rejected.
     ScanQuery.verifyOrderByForNativeExecution(scanQuery);
     this.query = scanQuery.withOverriddenContext(
-        Map.of(QueryContexts.TIMEOUT_KEY, 0)
+        Map.of(QueryContextParameters.TIMEOUT.getName(), 0)
     );
     this.dimensionExclusions = dimensionExclusions;
     this.limitGeneratedDimensions = dimensionsSpec != null && dimensionsSpec.hasFixedDimensions();
