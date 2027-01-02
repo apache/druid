@@ -19,6 +19,8 @@
 
 package org.apache.druid.data.input.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jayway.jsonpath.spi.json.JacksonJsonNodeJsonProvider;
 
@@ -29,42 +31,59 @@ import java.util.Collections;
 //
 
 /**
- * Custom json-path JsonProvider override to circumvent slow performance when encountering null paths as described in
- * https://github.com/json-path/JsonPath/issues/396
- *
- * Note that this only avoids errors for map properties, avoiding the exception on array paths is not possible without
- * patching json-path itself
+ * Avoids json-path's exception path for missing map properties while retaining their positions in wildcard results.
+ * See <a href="https://github.com/json-path/JsonPath/issues/396">JsonPath #396</a>.
  */
 public class FastJacksonJsonNodeJsonProvider extends JacksonJsonNodeJsonProvider
 {
+  // A distinct null node lets us recognize an absent property without treating explicit JSON nulls as absent.
+  private static final JsonNode MISSING_PROPERTY = new NullNode() {};
+
   @Override
-  public boolean isMap(Object obj)
+  public boolean isMap(final Object obj)
   {
-    return obj == null || super.isMap(obj);
+    return obj == null || obj == MISSING_PROPERTY || super.isMap(obj);
   }
 
   @Override
-  public Object getMapValue(Object obj, String key)
+  public Object getMapValue(final Object obj, final String key)
   {
-    if (obj == null) {
-      return null;
-    } else {
-      ObjectNode jsonObject = (ObjectNode) obj;
-      Object o = jsonObject.get(key);
-      if (!jsonObject.has(key)) {
-        return null;
-      } else {
-        return unwrap(o);
-      }
+    if (obj == null || obj == MISSING_PROPERTY) {
+      return MISSING_PROPERTY;
     }
+
+    final JsonNode value = ((ObjectNode) obj).get(key);
+    return value == null ? MISSING_PROPERTY : unwrap(value);
   }
 
   @Override
-  public Collection<String> getPropertyKeys(final Object o)
+  public Collection<String> getPropertyKeys(final Object obj)
   {
-    if (o == null) {
+    if (obj == null || obj == MISSING_PROPERTY) {
       return Collections.emptySet();
     }
-    return super.getPropertyKeys(o);
+    return super.getPropertyKeys(obj);
+  }
+
+  @Override
+  public int length(final Object obj)
+  {
+    // Path functions see the same null value for missing properties.
+    return super.length(obj == MISSING_PROPERTY ? null : obj);
+  }
+
+  @Override
+  public Object getArrayIndex(final Object obj, final int index)
+  {
+    final Object value = super.getArrayIndex(obj, index);
+    // json-path reads definite results from an array. Existence filters read the raw result and test for UNDEFINED.
+    return value == MISSING_PROPERTY ? UNDEFINED : value;
+  }
+
+  @Override
+  public Object unwrap(final Object obj)
+  {
+    // Comparison filters unwrap their results and treat missing properties as null.
+    return obj == UNDEFINED ? null : super.unwrap(obj);
   }
 }
