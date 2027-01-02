@@ -42,6 +42,8 @@ import org.apache.druid.math.expr.Parser;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.expression.Expressions;
+import org.joda.time.DateTime;
+import org.joda.time.DateTimeZone;
 
 import javax.annotation.Nullable;
 import java.math.BigDecimal;
@@ -230,6 +232,13 @@ public class DruidRexExecutor implements RexExecutor
               }
             }
             literal = rexBuilder.makeLiteral(resultAsBooleanList, constExp.getType(), true);
+          } else if (constExp.getType().getComponentType().getSqlTypeName() == SqlTypeName.TIMESTAMP
+                     || constExp.getType().getComponentType().getSqlTypeName() == SqlTypeName.DATE) {
+            literal = makeTimeArrayLiteral(
+                rexBuilder,
+                constExp,
+                exprResult.castTo(ExpressionType.LONG_ARRAY).asArray()
+            );
           } else {
             literal = rexBuilder.makeLiteral(Arrays.asList(array), constExp.getType(), true);
           }
@@ -248,6 +257,43 @@ public class DruidRexExecutor implements RexExecutor
 
         reducedValues.add(literal);
       }
+    }
+  }
+
+  /**
+   * Creates a literal for an array of TIMESTAMP or DATE elements.
+   * Druid evaluates the elements to UTC milliseconds, but Calcite literals hold the local time in the session time zone.
+   * Without the conversion the literal is a different time, and since reducing it again changes it again, the planner
+   * keeps shifting it by the offset of the time zone.
+   *
+   * @param utcMillis elements as UTC milliseconds, which may be null
+   */
+  private RexNode makeTimeArrayLiteral(
+      final RexBuilder rexBuilder,
+      final RexNode constExp,
+      final Object[] utcMillis
+  )
+  {
+    final boolean isDate = constExp.getType().getComponentType().getSqlTypeName() == SqlTypeName.DATE;
+    final DateTimeZone timeZone = plannerContext.getTimeZone();
+    final List<Object> elements = new ArrayList<>(utcMillis.length);
+    try {
+      for (final Object millis : utcMillis) {
+        if (millis == null) {
+          elements.add(null);
+        } else {
+          final DateTime dateTime = DateTimes.utc(((Number) millis).longValue());
+          elements.add(
+              isDate
+              ? Calcites.jodaToCalciteDateString(dateTime, timeZone)
+              : Calcites.jodaToCalciteTimestampString(dateTime, timeZone)
+          );
+        }
+      }
+      return rexBuilder.makeLiteral(elements, constExp.getType(), true);
+    }
+    catch (IllegalArgumentException e) {
+      throw InvalidSqlInput.exception(e, "Invalid %s value in [%s]", isDate ? "DATE" : "TIMESTAMP", constExp);
     }
   }
 

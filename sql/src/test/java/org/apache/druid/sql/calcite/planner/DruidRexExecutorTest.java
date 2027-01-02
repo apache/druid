@@ -40,9 +40,13 @@ import org.apache.calcite.sql.type.BasicSqlType;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.util.DateString;
+import org.apache.calcite.util.TimestampString;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.policy.NoopPolicyEnforcer;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
@@ -51,6 +55,7 @@ import org.apache.druid.sql.calcite.expression.DirectOperatorConversion;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.expression.Expressions;
 import org.apache.druid.sql.calcite.expression.OperatorConversions;
+import org.apache.druid.sql.calcite.expression.builtin.MillisToTimestampOperatorConversion;
 import org.apache.druid.sql.calcite.expression.builtin.MultiValueStringOperatorConversions;
 import org.apache.druid.sql.calcite.expression.builtin.TimeParseOperatorConversion;
 import org.apache.druid.sql.calcite.schema.ConstantDruidSchemaCatalogProvider;
@@ -64,9 +69,12 @@ import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.apache.druid.sql.hook.DruidHookDispatcher;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.easymock.EasyMock;
+import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.nio.charset.Charset;
@@ -76,6 +84,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public class DruidRexExecutorTest extends InitializedNullHandlingTest
 {
@@ -532,6 +541,66 @@ public class DruidRexExecutorTest extends InitializedNullHandlingTest
     final RexCall reducedArray = Assertions.assertInstanceOf(RexCall.class, reduced.get(0));
     Assertions.assertEquals(SqlKind.ARRAY_VALUE_CONSTRUCTOR, reducedArray.getKind());
     return reducedArray;
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"America/Los_Angeles", "Asia/Shanghai"})
+  public void testTimeLiteralArraysReduction(final String timeZone)
+  {
+    // Midnight is on the same UTC date in Los Angeles, and on the previous UTC date in Shanghai.
+    final PlannerContext plannerContext = PlannerContext.create(
+        PLANNER_TOOLBOX,
+        "SELECT 1",
+        null,
+        null,
+        null,
+        Collections.emptySet(),
+        QueryContext.of(QueryContext.ofMap(QueryContextParameters.SQL_TIME_ZONE, timeZone)),
+        null
+    );
+    final DruidRexExecutor executor = new DruidRexExecutor(plannerContext);
+    final Map<RexLiteral, DateTime> literals = Map.of(
+        rexBuilder.makeTimestampLiteral(new TimestampString("2000-01-01 02:03:04.567"), 3),
+        DateTimes.of("2000-01-01T02:03:04.567Z"),
+        rexBuilder.makeDateLiteral(new DateString("2000-01-01")),
+        DateTimes.of("2000-01-01T00:00:00Z")
+    );
+    for (final Map.Entry<RexLiteral, DateTime> entry : literals.entrySet()) {
+      final RexNode array = rexBuilder.makeCall(SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR, entry.getKey());
+      final List<RexNode> reduced = new ArrayList<>();
+      executor.reduce(rexBuilder, List.of(array), reduced);
+      Assertions.assertEquals(
+          StringUtils.format(
+              "array(%d)",
+              entry.getValue().withZoneRetainFields(DateTimes.inferTzFromString(timeZone)).getMillis()
+          ),
+          Expressions.toDruidExpression(plannerContext, RowSignature.empty(), reduced.get(0)).getExpression()
+      );
+
+      // The planner reduces an expression again whenever the result differs, so reducing it again must not change it.
+      final List<RexNode> reducedAgain = new ArrayList<>();
+      executor.reduce(rexBuilder, reduced, reducedAgain);
+      Assertions.assertEquals(reduced, reducedAgain);
+    }
+  }
+
+  @Test
+  public void testTimestampArrayOutOfRange()
+  {
+    // Calcite literals only support years up to 9999.
+    final RexNode array = rexBuilder.makeCall(
+        SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR,
+        rexBuilder.makeCall(
+            new MillisToTimestampOperatorConversion().calciteOperator(),
+            rexBuilder.makeBigintLiteral(BigDecimal.valueOf(999_999_999_999_999L))
+        )
+    );
+    final DruidException e = Assertions.assertThrows(
+        DruidException.class,
+        () -> new DruidRexExecutor(PLANNER_CONTEXT).reduce(rexBuilder, List.of(array), new ArrayList<>())
+    );
+    Assertions.assertEquals(DruidException.Category.INVALID_INPUT, e.getCategory());
+    Assertions.assertTrue(e.getMessage().startsWith("Invalid TIMESTAMP value in ["), e.getMessage());
   }
 
   @Test
