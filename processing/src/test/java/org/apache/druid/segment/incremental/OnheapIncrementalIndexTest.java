@@ -45,16 +45,24 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.DoubleSumAggregatorFactory;
 import org.apache.druid.query.aggregation.FilteredAggregatorFactory;
 import org.apache.druid.query.aggregation.LongSumAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMaxAggregatorFactory;
+import org.apache.druid.query.aggregation.StringMinAggregatorFactory;
 import org.apache.druid.query.aggregation.cardinality.CardinalityAggregatorFactory;
 import org.apache.druid.query.aggregation.firstlast.first.StringFirstAggregatorFactory;
 import org.apache.druid.query.aggregation.hyperloglog.HyperUniquesAggregatorFactory;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
+import org.apache.druid.query.dimension.ExtractionDimensionSpec;
 import org.apache.druid.query.expression.TestExprMacroTable;
+import org.apache.druid.query.extraction.SubstringDimExtractionFn;
 import org.apache.druid.query.filter.ExpressionDimFilter;
 import org.apache.druid.query.filter.SelectorDimFilter;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.ColumnValueSelector;
+import org.apache.druid.segment.Cursor;
+import org.apache.druid.segment.CursorBuildSpec;
+import org.apache.druid.segment.CursorHolder;
 import org.apache.druid.segment.DimensionIndexer;
+import org.apache.druid.segment.DimensionSelector;
 import org.apache.druid.segment.IndexBuilder;
 import org.apache.druid.segment.TestColumnSelectorFactory;
 import org.apache.druid.segment.TestObjectColumnSelector;
@@ -73,6 +81,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 public class OnheapIncrementalIndexTest extends InitializedNullHandlingTest
@@ -1009,6 +1018,159 @@ public class OnheapIncrementalIndexTest extends InitializedNullHandlingTest
       Assertions.assertEquals(0L, huByDim.get("b"));
       Assertions.assertEquals("v2", sfByDim.get("a"));
       Assertions.assertNull(sfByDim.get("b"));
+    }
+  }
+
+  @Test
+  public void testStringMinMaxRollupAndSelectors()
+  {
+    try (
+        IncrementalIndex index = new OnheapIncrementalIndex.Builder()
+            .setIndexSchema(
+                new IncrementalIndexSchema.Builder()
+                    .withDimensionsSpec(new DimensionsSpec(List.of(new StringDimensionSchema("dim"))))
+                    .withMetrics(
+                        new StringMinAggregatorFactory("min_val", "val"),
+                        new StringMaxAggregatorFactory("max_val", "val")
+                    )
+                    .withRollup(true)
+                    .build()
+            )
+            .setMaxRowCount(10)
+            .build()
+    ) {
+      // Group "a": "z", "", "b", null -> min="", max="z"
+      index.add(new MapBasedInputRow(10L, List.of("dim"), ImmutableMap.of("dim", "a", "val", "z")));
+      index.add(new MapBasedInputRow(10L, List.of("dim"), ImmutableMap.of("dim", "a", "val", "")));
+      index.add(new MapBasedInputRow(10L, List.of("dim"), ImmutableMap.of("dim", "a", "val", "b")));
+      index.add(new MapBasedInputRow(10L, List.of("dim"), ImmutableMap.of("dim", "a")));
+      // Group "b": all nulls -> min=null, max=null
+      index.add(new MapBasedInputRow(10L, List.of("dim"), ImmutableMap.of("dim", "b")));
+      index.add(new MapBasedInputRow(10L, List.of("dim"), ImmutableMap.of("dim", "b")));
+
+      Assertions.assertEquals(2, index.numRows());
+
+      Assertions.assertEquals(ColumnType.STRING, Objects.requireNonNull(index.getColumnCapabilities("min_val")).toColumnType());
+      Assertions.assertEquals(ColumnType.STRING, Objects.requireNonNull(index.getColumnCapabilities("max_val")).toColumnType());
+
+      final IncrementalIndexCursorFactory cursorFactory = new IncrementalIndexCursorFactory(index);
+      try (final CursorHolder cursorHolder = cursorFactory.makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+        final Cursor cursor = cursorHolder.asCursor();
+        Assertions.assertNotNull(cursor);
+
+        final DimensionSelector dimSelector = cursor.getColumnSelectorFactory()
+                                                  .makeDimensionSelector(DefaultDimensionSpec.of("dim"));
+        final ColumnValueSelector<?> minValSelector = cursor.getColumnSelectorFactory()
+                                                            .makeColumnValueSelector("min_val");
+        final ColumnValueSelector<?> maxValSelector = cursor.getColumnSelectorFactory()
+                                                            .makeColumnValueSelector("max_val");
+        final DimensionSelector minDimSelector = cursor.getColumnSelectorFactory()
+                                                     .makeDimensionSelector(DefaultDimensionSpec.of("min_val"));
+        final DimensionSelector maxExtSelector = cursor.getColumnSelectorFactory()
+                                                     .makeDimensionSelector(
+                                                         new ExtractionDimensionSpec(
+                                                             "max_val",
+                                                             "max_ext",
+                                                             new SubstringDimExtractionFn(0, 1)
+                                                         )
+                                                     );
+
+        Assertions.assertEquals(String.class, minValSelector.classOfObject());
+        Assertions.assertEquals(String.class, maxValSelector.classOfObject());
+
+        final Map<String, String> minByDim = new LinkedHashMap<>();
+        final Map<String, String> maxByDim = new LinkedHashMap<>();
+        final Map<String, String> minDimByDim = new LinkedHashMap<>();
+        final Map<String, String> maxExtByDim = new LinkedHashMap<>();
+
+        while (!cursor.isDone()) {
+          final String dim = String.valueOf(dimSelector.getObject());
+          minByDim.put(dim, (String) minValSelector.getObject());
+          maxByDim.put(dim, (String) maxValSelector.getObject());
+          minDimByDim.put(dim, (String) minDimSelector.getObject());
+          maxExtByDim.put(dim, (String) maxExtSelector.getObject());
+          cursor.advance();
+        }
+
+        Assertions.assertEquals("", minByDim.get("a"));
+        Assertions.assertEquals("z", maxByDim.get("a"));
+        Assertions.assertEquals("", minDimByDim.get("a"));
+        Assertions.assertEquals("z", maxExtByDim.get("a"));
+
+        Assertions.assertNull(minByDim.get("b"));
+        Assertions.assertTrue(minByDim.containsKey("b"));
+        Assertions.assertNull(maxByDim.get("b"));
+        Assertions.assertNull(minDimByDim.get("b"));
+        Assertions.assertNull(maxExtByDim.get("b"));
+      }
+    }
+  }
+
+  @Test
+  public void testStringMinMaxPreserveExistingMetrics()
+  {
+    try (
+        IncrementalIndex index = new OnheapIncrementalIndex.Builder()
+            .setIndexSchema(
+                new IncrementalIndexSchema.Builder()
+                    .withDimensionsSpec(new DimensionsSpec(List.of(new StringDimensionSchema("dim"))))
+                    .withMetrics(
+                        new StringMinAggregatorFactory("min_val", "val"),
+                        new StringMaxAggregatorFactory("max_val", "val")
+                    )
+                    .withRollup(true)
+                    .build()
+            )
+            .setPreserveExistingMetrics(true)
+            .setMaxRowCount(10)
+            .build()
+    ) {
+      // Raw input row
+      index.add(new MapBasedInputRow(10L, List.of("dim"), ImmutableMap.of("dim", "a", "val", "m")));
+      // Pre-aggregated row for same group
+      index.add(
+          new MapBasedInputRow(
+              10L,
+              List.of("dim"),
+              ImmutableMap.of("dim", "a", "min_val", "b", "max_val", "x")
+          )
+      );
+      // Pre-aggregated row only for group "b"
+      index.add(
+          new MapBasedInputRow(
+              10L,
+              List.of("dim"),
+              ImmutableMap.of("dim", "b", "min_val", "", "max_val", "k")
+          )
+      );
+      Assertions.assertEquals(2, index.numRows());
+
+      final IncrementalIndexCursorFactory cursorFactory = new IncrementalIndexCursorFactory(index);
+      try (final CursorHolder cursorHolder = cursorFactory.makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+        final Cursor cursor = cursorHolder.asCursor();
+        Assertions.assertNotNull(cursor);
+
+        final DimensionSelector dimSelector = cursor.getColumnSelectorFactory()
+                                                  .makeDimensionSelector(DefaultDimensionSpec.of("dim"));
+        final ColumnValueSelector<?> minValSelector = cursor.getColumnSelectorFactory()
+                                                            .makeColumnValueSelector("min_val");
+        final ColumnValueSelector<?> maxValSelector = cursor.getColumnSelectorFactory()
+                                                            .makeColumnValueSelector("max_val");
+
+        final Map<String, String> minByDim = new LinkedHashMap<>();
+        final Map<String, String> maxByDim = new LinkedHashMap<>();
+        while (!cursor.isDone()) {
+          final String dim = String.valueOf(dimSelector.getObject());
+          minByDim.put(dim, (String) minValSelector.getObject());
+          maxByDim.put(dim, (String) maxValSelector.getObject());
+          cursor.advance();
+        }
+
+        Assertions.assertEquals("b", minByDim.get("a"));
+        Assertions.assertEquals("x", maxByDim.get("a"));
+        Assertions.assertEquals("", minByDim.get("b"));
+        Assertions.assertEquals("k", maxByDim.get("b"));
+      }
     }
   }
 }

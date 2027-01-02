@@ -193,7 +193,7 @@ Example:
 { "type" : "stringMax", "name" : "maxString", "fieldName" : "aString", "maxStringBytes" : 1024 }
 ```
 
-**Note**: stringMin and stringMax are not currently supported for rollup ingestion. Using either aggregator in a rollup ingestion task can fail with an error indicating that the STRING intermediate type is unsupported.
+**Note**: `stringMin` and `stringMax` support rollup ingestion, including native batch and SQL-based (MSQ) rollup ingestion.
 
 ### `doubleMean` aggregator
 

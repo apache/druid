@@ -31,9 +31,11 @@ import org.apache.druid.segment.DimensionIndexer;
 import org.apache.druid.segment.DimensionSelector;
 import org.apache.druid.segment.RowIdSupplier;
 import org.apache.druid.segment.SingleScanTimeDimensionSelector;
+import org.apache.druid.segment.StringWrappingDimensionSelector;
 import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnHolder;
+import org.apache.druid.segment.column.ValueType;
 import org.apache.druid.segment.column.ValueTypes;
 
 import javax.annotation.Nullable;
@@ -137,6 +139,9 @@ class IncrementalIndexColumnSelectorFactory implements ColumnSelectorFactory, Ro
             makeColumnValueSelector(dimension),
             extractionFn
         );
+      }
+      if (capabilities.is(ValueType.STRING)) {
+        return new StringWrappingDimensionSelector(makeColumnValueSelector(dimension), extractionFn);
       }
 
       // if we can't wrap the base column, just return a column of all nulls
