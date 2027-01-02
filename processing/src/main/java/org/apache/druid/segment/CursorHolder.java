@@ -80,12 +80,13 @@ public interface CursorHolder extends Closeable
    * specified in {@link CursorBuildSpec#getGroupingColumns()} and all {@link AggregatorFactory} specified in
    * {@link CursorBuildSpec#getAggregators()}.
    * <p>
-   * If this method returns true, {@link ColumnSelectorFactory} and
+   * For cursors over intermediate values, {@link ColumnSelectorFactory} and
    * {@link org.apache.druid.segment.vector.VectorColumnSelectorFactory} created from {@link Cursor} and
    * {@link VectorCursor} respectively will provide selectors for {@link AggregatorFactory#getName()}, and engines
    * should rewrite the query using {@link AggregatorFactory#getCombiningFactory()}, since the values returned from
    * these selectors will be of type {@link AggregatorFactory#getIntermediateType()}, so the cursor becomes a "fold"
    * operation rather than a "build" operation.
+   * Engines must use {@link #getAggregatorsForPreAggregated()} for the factories matching this holder's inputs.
    */
   default boolean isPreAggregated()
   {
@@ -94,7 +95,7 @@ public interface CursorHolder extends Closeable
 
   /**
    * Returns a set of replacement {@link AggregatorFactory} if and only if {@link #isPreAggregated()} is true. The
-   * query engine should replace the query aggregators with these aggregators, which are combining aggregators derived
+   * query engine should replace the query aggregators with these aggregators, which are derived
    * from the {@link CursorBuildSpec} passed into {@link CursorFactory#makeCursorHolder(CursorBuildSpec)}. If
    * {@link #isPreAggregated()} is not true, this method returns null
    */

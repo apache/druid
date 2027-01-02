@@ -96,8 +96,14 @@ public class QueryableIndexCursorFactory implements ResidentCursorFactory
       return makeClusteredCursorHolder(spec);
     }
 
-    // No projections, no clustering, regular full-segment cursor.
-    return new QueryableIndexCursorHolder(index, spec, timeBoundaryInspector);
+    final QueryableIndexCursorHolder cursorHolder = new QueryableIndexCursorHolder(index, spec, timeBoundaryInspector);
+    try {
+      final CursorHolder indexOnly = IndexOnlyAggregationCursor.tryCreate(index, timeBoundaryInspector, spec, cursorHolder);
+      return indexOnly == null ? cursorHolder : indexOnly;
+    }
+    catch (Throwable t) {
+      throw CloseableUtils.closeAndWrapInCatch(t, cursorHolder);
+    }
   }
 
   public CursorHolder makeCursorHolderForProjection(

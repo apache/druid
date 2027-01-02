@@ -135,6 +135,17 @@ The following parameters apply to native queries and, unless noted, to SQL queri
 |**Engine**|Native, MSQ, Dart|
 |**Since**|32.0.0|
 
+### `indexOnlyAggregation`
+
+| | |
+|---|---|
+|**Description**|Use dictionary and bitmap aggregation for eligible immutable segments, preserving existing query results. Otherwise, use the existing execution path.|
+|**Type**|Boolean|
+|**Default**|`false`|
+|**Query**|JSON, SQL|
+|**Engine**|Native, MSQ, Dart|
+|**Since**|40.0.0|
+
 ### `lane`
 
 | | |

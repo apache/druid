@@ -21,6 +21,7 @@ package org.apache.druid.segment.index;
 
 import org.apache.druid.collections.bitmap.BitmapFactory;
 import org.apache.druid.collections.bitmap.ImmutableBitmap;
+import org.apache.druid.segment.IdLookup;
 import org.apache.druid.segment.data.Indexed;
 import org.apache.druid.segment.index.semantic.DictionaryEncodedStringValueIndex;
 
@@ -28,7 +29,7 @@ import javax.annotation.Nullable;
 import java.util.Iterator;
 
 public final class IndexedStringDictionaryEncodedStringValueIndex<TDictionary extends Indexed<String>>
-    implements DictionaryEncodedStringValueIndex
+    implements DictionaryEncodedStringValueIndex, IdLookup
 {
   private final BitmapFactory bitmapFactory;
   private final TDictionary dictionary;
@@ -56,6 +57,12 @@ public final class IndexedStringDictionaryEncodedStringValueIndex<TDictionary ex
   public String getValue(int index)
   {
     return dictionary.get(index);
+  }
+
+  @Override
+  public int lookupId(@Nullable final String name)
+  {
+    return dictionary.indexOf(name);
   }
 
   @Override

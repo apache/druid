@@ -28,6 +28,7 @@ import org.apache.druid.segment.ColumnInspector;
 import org.apache.druid.segment.ColumnSelectorFactory;
 import org.apache.druid.segment.CursorBuildSpec;
 import org.apache.druid.segment.CursorHolder;
+import org.apache.druid.segment.column.ColumnCapabilities;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.ColumnTypeFactory;
 import org.apache.druid.segment.column.ValueType;
@@ -354,6 +355,17 @@ public abstract class AggregatorFactory implements Cacheable
   public AggregatorFactory optimizeForSegment(PerSegmentQueryOptimizationContext optimizationContext)
   {
     return this;
+  }
+
+  /**
+   * Whether this factory can consume each distinct input value once instead of once per matching row. Input is a
+   * single-valued string column, and values are supplied in order of their first matching row. Implementations must
+   * preserve the intermediate result, including order-sensitive sketch state, when repeated values are omitted.
+   * Factories with filters or inputs from multiple columns must not opt in.
+   */
+  public boolean supportsDictionaryOnly(final ColumnCapabilities capabilities)
+  {
+    return false;
   }
 
   /**
