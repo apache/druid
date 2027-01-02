@@ -248,7 +248,8 @@ The [DataSketches extension](../development/extensions-core/datasketches-extensi
 
 ### Quantiles sketch functions
 
-The following functions operate on [quantiles sketches](../development/extensions-core/datasketches-quantiles.md).
+The following functions operate on [quantiles sketches](../development/extensions-core/datasketches-quantiles.md) and on
+[KLL sketches](../development/extensions-core/datasketches-kll.md) of type `KllDoublesSketch`.
 The [DataSketches extension](../development/extensions-core/datasketches-extension.md) must be loaded to use the following functions.
 
 |Function|Notes|

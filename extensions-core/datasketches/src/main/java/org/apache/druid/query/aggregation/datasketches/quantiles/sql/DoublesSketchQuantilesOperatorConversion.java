@@ -20,6 +20,7 @@
 package org.apache.druid.query.aggregation.datasketches.quantiles.sql;
 
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchToQuantilesPostAggregator;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchToQuantilesPostAggregator;
 
 public class DoublesSketchQuantilesOperatorConversion extends DoublesSketchListArgBaseOperatorConversion
@@ -36,6 +37,16 @@ public class DoublesSketchQuantilesOperatorConversion extends DoublesSketchListA
   public PostAggregator makePostAgg(String name, PostAggregator field, double[] args)
   {
     return new DoublesSketchToQuantilesPostAggregator(
+        name,
+        field,
+        args
+    );
+  }
+
+  @Override
+  public PostAggregator makeKllDoublesPostAgg(String name, PostAggregator field, double[] args)
+  {
+    return new KllDoublesSketchToQuantilesPostAggregator(
         name,
         field,
         args

@@ -19,8 +19,10 @@
 
 package org.apache.druid.query.aggregation.datasketches.kll;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.datasketches.kll.KllSketch;
+import org.apache.druid.jackson.DefaultTrueJsonIncludeFilter;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.query.aggregation.AggregateCombiner;
 import org.apache.druid.query.aggregation.Aggregator;
@@ -42,6 +44,7 @@ import java.util.Objects;
 abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueType> extends AggregatorFactory
 {
   public static final int DEFAULT_K = 200;
+  public static final boolean DEFAULT_SHOULD_FINALIZE = true;
 
   // Used for sketch size estimation.
   public static final long DEFAULT_MAX_STREAM_LENGTH = 1_000_000_000;
@@ -50,6 +53,7 @@ abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueTyp
   private final String fieldName;
   private final int k;
   private final long maxStreamLength;
+  private final boolean shouldFinalize;
   private final byte cacheTypeId;
 
   KllSketchAggregatorFactory(
@@ -57,6 +61,7 @@ abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueTyp
       final String fieldName,
       @Nullable final Integer k,
       @Nullable final Long maxStreamLength,
+      @Nullable final Boolean shouldFinalize,
       final byte cacheTypeId
   )
   {
@@ -70,6 +75,7 @@ abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueTyp
     this.fieldName = fieldName;
     this.k = k == null ? DEFAULT_K : k;
     this.maxStreamLength = maxStreamLength == null ? DEFAULT_MAX_STREAM_LENGTH : maxStreamLength;
+    this.shouldFinalize = shouldFinalize == null ? DEFAULT_SHOULD_FINALIZE : shouldFinalize;
     this.cacheTypeId = cacheTypeId;
   }
 
@@ -185,6 +191,13 @@ abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueTyp
     return maxStreamLength;
   }
 
+  @JsonProperty
+  @JsonInclude(value = JsonInclude.Include.CUSTOM, valueFilter = DefaultTrueJsonIncludeFilter.class)
+  public boolean isShouldFinalize()
+  {
+    return shouldFinalize;
+  }
+
   @Override
   public List<String> requiredFields()
   {
@@ -210,20 +223,28 @@ abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueTyp
   @Override
   public Object finalizeComputation(@Nullable final Object object)
   {
-    return object == null ? null : ((SketchType) object).getN();
+    if (!shouldFinalize || object == null) {
+      return object;
+    }
+    return ((SketchType) object).getN();
   }
 
   @Override
   public ColumnType getResultType()
   {
-    return ColumnType.LONG;
+    return shouldFinalize ? ColumnType.LONG : getIntermediateType();
   }
 
   @Override
   public byte[] getCacheKey()
   {
     // maxStreamLength is not included in the cache key as it does nothing with query result.
-    return new CacheKeyBuilder(cacheTypeId).appendString(name).appendString(fieldName).appendInt(k).build();
+    return new CacheKeyBuilder(cacheTypeId)
+        .appendString(name)
+        .appendString(fieldName)
+        .appendInt(k)
+        .appendBoolean(shouldFinalize)
+        .build();
   }
 
   @Nullable
@@ -255,6 +276,7 @@ abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueTyp
     KllSketchAggregatorFactory<SketchType, ValueType> that = (KllSketchAggregatorFactory<SketchType, ValueType>) o;
     return k == that.k
            && maxStreamLength == that.maxStreamLength
+           && shouldFinalize == that.shouldFinalize
            && name.equals(that.name)
            && fieldName.equals(that.fieldName);
   }
@@ -262,7 +284,7 @@ abstract class KllSketchAggregatorFactory<SketchType extends KllSketch, ValueTyp
   @Override
   public int hashCode()
   {
-    return Objects.hash(name, fieldName, k, maxStreamLength); // no need to use cacheTypeId here
+    return Objects.hash(name, fieldName, k, maxStreamLength, shouldFinalize); // no need to use cacheTypeId here
   }
 
   @Override

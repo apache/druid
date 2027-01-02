@@ -834,7 +834,7 @@ public final class QueryContextParameters
           .defaultValue(false)
           .description(
               """
-              If `false` (default behavior in Druid 25.0.0 and later), `DS_HLL`, `DS_THETA`, and `DS_QUANTILES_SKETCH` return sketches in query results.
+              If `false` (default behavior in Druid 25.0.0 and later), `DS_HLL`, `DS_THETA`, `DS_QUANTILES_SKETCH`, and `DS_KLL_DOUBLES_SKETCH` return sketches in query results.
               If `true` (default behavior in Druid 24.0.1 and earlier), Druid finalizes sketches from these functions when they appear in query results.\
               <br /><br />This property is provided for backwards compatibility with behavior in Druid 24.0.1 and earlier.
               We don't recommend setting this parameter unless your application uses Druid 24.0.1 or earlier.

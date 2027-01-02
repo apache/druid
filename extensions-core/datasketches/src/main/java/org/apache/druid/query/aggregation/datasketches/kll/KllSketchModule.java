@@ -27,8 +27,10 @@ import com.google.inject.Binder;
 import org.apache.datasketches.kll.KllDoublesSketch;
 import org.apache.datasketches.kll.KllFloatsSketch;
 import org.apache.druid.initialization.DruidModule;
+import org.apache.druid.query.aggregation.datasketches.kll.sql.KllDoublesSketchObjectSqlAggregator;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.serde.ComplexMetrics;
+import org.apache.druid.sql.guice.SqlBindings;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -64,6 +66,7 @@ public class KllSketchModule implements DruidModule
   public void configure(final Binder binder)
   {
     registerSerde();
+    SqlBindings.addAggregator(binder, KllDoublesSketchObjectSqlAggregator.class);
   }
 
   @Override

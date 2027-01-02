@@ -205,9 +205,9 @@ queries](../querying/segmentmetadataquery.md) to retrieve rollup-related informa
 The following [aggregation functions](../querying/sql-aggregations.md) are supported for rollup at ingestion time:
 `COUNT` (but switch to `SUM` at query time), `SUM`, `MIN`, `MAX`, `EARLIEST` and `EARLIEST_BY`,
 `LATEST` and `LATEST_BY`, `APPROX_COUNT_DISTINCT`, `APPROX_COUNT_DISTINCT_BUILTIN`,
-`APPROX_COUNT_DISTINCT_DS_HLL`, `APPROX_COUNT_DISTINCT_DS_THETA`, and `DS_QUANTILES_SKETCH` (but switch to
-`APPROX_QUANTILE_DS` at query time). Do not use `AVG`; instead, use `SUM` and `COUNT` at ingest time and compute the
-quotient at query time.
+`APPROX_COUNT_DISTINCT_DS_HLL`, `APPROX_COUNT_DISTINCT_DS_THETA`, `DS_KLL_DOUBLES_SKETCH`, and
+`DS_QUANTILES_SKETCH` (but switch to `APPROX_QUANTILE_DS` at query time). Do not use `AVG`; instead, use `SUM` and
+`COUNT` at ingest time and compute the quotient at query time.
 
 For an example, see [INSERT with rollup example](examples.md#insert-with-rollup).
 

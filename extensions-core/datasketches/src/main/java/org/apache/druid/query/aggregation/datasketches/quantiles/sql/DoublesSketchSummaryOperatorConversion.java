@@ -27,6 +27,8 @@ import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.KllDoublesSketchToStringPostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.sql.KllSketchSqlUtils;
 import org.apache.druid.query.aggregation.datasketches.quantiles.DoublesSketchToStringPostAggregator;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
@@ -85,9 +87,12 @@ public class DoublesSketchSummaryOperatorConversion implements SqlOperatorConver
       return null;
     }
 
-    return new DoublesSketchToStringPostAggregator(
-        postAggregatorVisitor.getOutputNamePrefix() + postAggregatorVisitor.getAndIncrementCounter(),
-        firstOperand
-    );
+    final String name = postAggregatorVisitor.getOutputNamePrefix() + postAggregatorVisitor.getAndIncrementCounter();
+
+    if (KllSketchSqlUtils.isKllDoublesSketch(operands.get(0))) {
+      return new KllDoublesSketchToStringPostAggregator(name, firstOperand);
+    }
+
+    return new DoublesSketchToStringPostAggregator(name, firstOperand);
   }
 }

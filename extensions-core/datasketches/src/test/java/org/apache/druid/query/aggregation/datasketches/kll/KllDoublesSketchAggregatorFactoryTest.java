@@ -22,10 +22,12 @@ package org.apache.druid.query.aggregation.datasketches.kll;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import nl.jqno.equalsverifier.EqualsVerifier;
+import org.apache.datasketches.kll.KllDoublesSketch;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.AggregatorFactoryNotMergeableException;
 import org.apache.druid.query.aggregation.CountAggregatorFactory;
 import org.apache.druid.query.aggregation.post.FieldAccessPostAggregator;
 import org.apache.druid.query.aggregation.post.FinalizingFieldAccessPostAggregator;
@@ -35,8 +37,13 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.List;
 
 public class KllDoublesSketchAggregatorFactoryTest
 {
@@ -67,6 +74,136 @@ public class KllDoublesSketchAggregatorFactoryTest
         AggregatorFactory.class
     );
     Assertions.assertEquals(factory, fromJson);
+  }
+
+  @Test
+  public void testWithName()
+  {
+    final AggregatorFactory factory = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 400, 1000L, false);
+
+    Assertions.assertEquals(
+        new KllDoublesSketchAggregatorFactory("newName", "myField", 400, 1000L, false),
+        factory.withName("newName")
+    );
+    Assertions.assertEquals(
+        new KllDoublesSketchMergeAggregatorFactory("newName", 400, 1000L, false),
+        factory.getCombiningFactory().withName("newName")
+    );
+  }
+
+  @Test
+  public void testSerdeShouldFinalize() throws IOException
+  {
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    mapper.registerModules(new KllSketchModule().getJacksonModules());
+
+    final AggregatorFactory finalizing = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, null, null);
+    Assertions.assertFalse(mapper.writeValueAsString(finalizing).contains("shouldFinalize"));
+    Assertions.assertEquals(
+        finalizing,
+        mapper.readValue(mapper.writeValueAsBytes(finalizing), AggregatorFactory.class)
+    );
+
+    final AggregatorFactory factory = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, null, false);
+    Assertions.assertEquals(factory, mapper.readValue(mapper.writeValueAsBytes(factory), AggregatorFactory.class));
+    Assertions.assertEquals(
+        factory.getCombiningFactory(),
+        mapper.readValue(mapper.writeValueAsBytes(factory.getCombiningFactory()), AggregatorFactory.class)
+    );
+  }
+
+  @Test
+  public void testShouldFinalize() throws AggregatorFactoryNotMergeableException
+  {
+    final KllDoublesSketch sketch = KllDoublesSketch.newHeapInstance();
+    sketch.update(1);
+
+    final AggregatorFactory finalizing = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, null, null);
+    final AggregatorFactory notFinalizing = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, null, false);
+
+    for (final AggregatorFactory factory : List.of(
+        finalizing,
+        finalizing.getCombiningFactory(),
+        finalizing.getMergingFactory(finalizing)
+    )) {
+      Assertions.assertEquals(ColumnType.LONG, factory.getResultType());
+      Assertions.assertEquals(1L, factory.finalizeComputation(sketch));
+      Assertions.assertNull(factory.finalizeComputation(null));
+    }
+
+    for (final AggregatorFactory factory : List.of(
+        notFinalizing,
+        notFinalizing.getCombiningFactory(),
+        notFinalizing.getMergingFactory(notFinalizing)
+    )) {
+      Assertions.assertEquals(KllSketchModule.DOUBLES_TYPE, factory.getResultType());
+      Assertions.assertSame(sketch, factory.finalizeComputation(sketch));
+      Assertions.assertNull(factory.finalizeComputation(null));
+    }
+
+  }
+
+  @Test
+  public void testMergeWithDifferentShouldFinalize() throws AggregatorFactoryNotMergeableException
+  {
+    final AggregatorFactory finalizing = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, 1000L, true);
+    final AggregatorFactory notFinalizing = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 400, 2000L, false);
+
+    Assertions.assertEquals(
+        new KllDoublesSketchMergeAggregatorFactory("myFactory", 400, 2000L, true),
+        finalizing.getMergingFactory(notFinalizing)
+    );
+    Assertions.assertEquals(
+        new KllDoublesSketchMergeAggregatorFactory("myFactory", 400, 2000L, false),
+        notFinalizing.getMergingFactory(finalizing)
+    );
+
+    // Segments store combining factories. Compaction fails if they cannot be merged.
+    Assertions.assertNotNull(
+        AggregatorFactory.mergeAggregators(
+            List.of(
+                new AggregatorFactory[]{finalizing.getCombiningFactory()},
+                new AggregatorFactory[]{notFinalizing.getCombiningFactory()}
+            )
+        )
+    );
+  }
+
+  @Test
+  public void testCacheKey()
+  {
+    final AggregatorFactory finalizing = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, null, true);
+    final AggregatorFactory notFinalizing = new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, null, false);
+
+    Assertions.assertFalse(Arrays.equals(finalizing.getCacheKey(), notFinalizing.getCacheKey()));
+    Assertions.assertFalse(
+        Arrays.equals(
+            finalizing.getCombiningFactory().getCacheKey(),
+            notFinalizing.getCombiningFactory().getCacheKey()
+        )
+    );
+    Assertions.assertArrayEquals(
+        finalizing.getCacheKey(),
+        new KllDoublesSketchAggregatorFactory("myFactory", "myField", 200, 1000L, true).getCacheKey()
+    );
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {8, 400})
+  public void testBufferAggregatorsUseK(final int k)
+  {
+    final int size = new KllDoublesSketchAggregatorFactory("myFactory", "myField", k, null).getMaxIntermediateSize();
+    final ByteBuffer buffer = ByteBuffer.allocate(size);
+
+    final KllDoublesSketchBuildBufferAggregatorHelper buildHelper =
+        new KllDoublesSketchBuildBufferAggregatorHelper(k, size);
+    buildHelper.init(buffer, 0);
+    Assertions.assertEquals(k, buildHelper.get(buffer, 0).getK());
+
+    final KllDoublesSketchMergeBufferAggregatorHelper mergeHelper =
+        new KllDoublesSketchMergeBufferAggregatorHelper(k, size);
+    mergeHelper.init(buffer, 0);
+    Assertions.assertEquals(k, mergeHelper.get(buffer, 0).getK());
   }
 
   @Test

@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.annotations.VisibleForTesting;
 import org.apache.datasketches.kll.KllDoublesSketch;
 import org.apache.druid.query.aggregation.Aggregator;
+import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.aggregation.AggregatorUtil;
 import org.apache.druid.query.aggregation.BufferAggregator;
 import org.apache.druid.segment.ColumnSelectorFactory;
@@ -39,10 +40,21 @@ public class KllDoublesSketchMergeAggregatorFactory extends KllDoublesSketchAggr
   public KllDoublesSketchMergeAggregatorFactory(
       @JsonProperty("name") final String name,
       @JsonProperty("k") @Nullable final Integer k,
-      @JsonProperty("maxStreamLength") @Nullable final Long maxStreamLength
+      @JsonProperty("maxStreamLength") @Nullable final Long maxStreamLength,
+      @JsonProperty("shouldFinalize") @Nullable final Boolean shouldFinalize
   )
   {
-    super(name, name, k, maxStreamLength, AggregatorUtil.KLL_DOUBLES_SKETCH_MERGE_CACHE_TYPE_ID);
+    super(name, name, k, maxStreamLength, shouldFinalize, AggregatorUtil.KLL_DOUBLES_SKETCH_MERGE_CACHE_TYPE_ID);
+  }
+
+  @VisibleForTesting
+  KllDoublesSketchMergeAggregatorFactory(
+      final String name,
+      @Nullable final Integer k,
+      @Nullable final Long maxStreamLength
+  )
+  {
+    this(name, k, maxStreamLength, null);
   }
 
   @VisibleForTesting
@@ -51,7 +63,7 @@ public class KllDoublesSketchMergeAggregatorFactory extends KllDoublesSketchAggr
       @Nullable final Integer k
   )
   {
-    this(name, k, null);
+    this(name, k, null, null);
   }
 
   @Override
@@ -74,4 +86,9 @@ public class KllDoublesSketchMergeAggregatorFactory extends KllDoublesSketchAggr
     return getMergeBufferAggregator(selector);
   }
 
+  @Override
+  public AggregatorFactory withName(final String newName)
+  {
+    return new KllDoublesSketchMergeAggregatorFactory(newName, getK(), getMaxStreamLength(), isShouldFinalize());
+  }
 }

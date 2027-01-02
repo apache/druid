@@ -25,6 +25,7 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.druid.query.aggregation.PostAggregator;
+import org.apache.druid.query.aggregation.datasketches.kll.sql.KllSketchSqlUtils;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.sql.calcite.expression.DruidExpression;
 import org.apache.druid.sql.calcite.expression.OperatorConversions;
@@ -86,18 +87,28 @@ public abstract class DoublesSketchSingleArgBaseOperatorConversion implements Sq
       return null;
     }
 
-    final float arg = ((Number) RexLiteral.value(operands.get(1))).floatValue();
+    final Number arg = (Number) RexLiteral.value(operands.get(1));
+    final String name = postAggregatorVisitor.getOutputNamePrefix() + postAggregatorVisitor.getAndIncrementCounter();
 
-    return makePostAgg(
-        postAggregatorVisitor.getOutputNamePrefix() + postAggregatorVisitor.getAndIncrementCounter(),
-        firstOperand,
-        arg
-    );
+    if (KllSketchSqlUtils.isKllDoublesSketch(operands.get(0))) {
+      return makeKllDoublesPostAgg(name, firstOperand, arg.doubleValue());
+    }
+
+    return makePostAgg(name, firstOperand, arg.floatValue());
   }
 
   public abstract PostAggregator makePostAgg(
       String name,
       PostAggregator field,
       float arg
+  );
+
+  /**
+   * Like {@link #makePostAgg}, for a field that returns a {@link org.apache.datasketches.kll.KllDoublesSketch}.
+   */
+  public abstract PostAggregator makeKllDoublesPostAgg(
+      String name,
+      PostAggregator field,
+      double arg
   );
 }

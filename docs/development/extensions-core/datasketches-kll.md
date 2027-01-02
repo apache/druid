@@ -59,6 +59,18 @@ The result of the aggregation is a KllFloatsSketch or KllDoublesSketch that is t
 |`fieldName`|String for the name of the input field, which may contain sketches or raw numeric values.|yes|
 |`k`|Parameter that determines the accuracy and size of the sketch. Higher k means higher accuracy but more space to store sketches. Must be from 8 to 65535. See [KLL Sketch Accuracy and Size](https://datasketches.apache.org/docs/KLL/KLLAccuracyAndSize.html).|no, defaults to 200|
 |`maxStreamLength`|This parameter defines the number of items that can be presented to each sketch before it may need to move from off-heap to on-heap memory. This is relevant to query types that use off-heap memory, including [TopN](../../querying/topnquery.md) and [GroupBy](../../querying/groupbyquery.md). Ideally, should be set high enough such that most sketches can stay off-heap.|no, defaults to 1000000000|
+|`shouldFinalize`|Whether to return the number of values in the sketch instead of the sketch itself when Druid finalizes the aggregator. You can also control finalization for a whole query with the query context parameters [`finalize`](../../querying/query-context-reference.md) and [`sqlFinalizeOuterSketches`](../../querying/sql-query-context.md).|no, defaults to `true`|
+
+## SQL functions
+
+Use [`DS_KLL_DOUBLES_SKETCH`](../../querying/sql-aggregations.md#quantiles-sketch-functions) to build a KllDoublesSketch from numbers, or to merge existing ones. To read the sketch, use the [quantiles sketch functions](../../querying/sql-scalar.md#quantiles-sketch-functions), such as `DS_GET_QUANTILE`. For example:
+
+```sql
+SELECT DS_GET_QUANTILE(DS_KLL_DOUBLES_SKETCH("latency"), 0.95) AS "p95"
+FROM "requests"
+```
+
+There are no SQL functions for KllFloatsSketch.
 
 ## Post aggregators
 

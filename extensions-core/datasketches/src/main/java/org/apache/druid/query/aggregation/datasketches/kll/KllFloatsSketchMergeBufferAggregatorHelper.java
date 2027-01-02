@@ -39,7 +39,7 @@ public class KllFloatsSketchMergeBufferAggregatorHelper extends KllSketchMergeBu
   @Override
   KllFloatsSketch newDirectInstance(final int k, final WritableMemory mem, final MemoryRequestServer reqServer)
   {
-    return KllFloatsSketch.newDirectInstance(mem, reqServer);
+    return KllFloatsSketch.newDirectInstance(k, mem, reqServer);
   }
 
   @Override

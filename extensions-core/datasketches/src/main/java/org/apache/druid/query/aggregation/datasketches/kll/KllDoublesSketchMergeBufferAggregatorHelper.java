@@ -39,7 +39,7 @@ public class KllDoublesSketchMergeBufferAggregatorHelper extends KllSketchMergeB
   @Override
   KllDoublesSketch newDirectInstance(int k, WritableMemory mem, MemoryRequestServer reqServer)
   {
-    return KllDoublesSketch.newDirectInstance(mem, reqServer);
+    return KllDoublesSketch.newDirectInstance(k, mem, reqServer);
   }
 
   @Override

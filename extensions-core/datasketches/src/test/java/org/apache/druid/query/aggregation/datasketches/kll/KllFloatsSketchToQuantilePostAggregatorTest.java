@@ -21,11 +21,14 @@ package org.apache.druid.query.aggregation.datasketches.kll;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import nl.jqno.equalsverifier.EqualsVerifier;
+import org.apache.datasketches.kll.KllFloatsSketch;
 import org.apache.druid.jackson.DefaultObjectMapper;
 import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.aggregation.post.FieldAccessPostAggregator;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
 
 public class KllFloatsSketchToQuantilePostAggregatorTest
 {
@@ -61,6 +64,18 @@ public class KllFloatsSketchToQuantilePostAggregatorTest
         "KllFloatsSketchToQuantilePostAggregator{name='post', field=FieldAccessPostAggregator{name='field1', fieldName='sketch'}, fraction=0.5}",
         postAgg.toString()
     );
+  }
+
+  @Test
+  public void testEmptySketch()
+  {
+    final PostAggregator postAgg = new KllFloatsSketchToQuantilePostAggregator(
+        "post",
+        new FieldAccessPostAggregator("field1", "sketch"),
+        0.5
+    );
+
+    Assertions.assertEquals(Float.NaN, postAgg.compute(Map.of("sketch", KllFloatsSketch.newHeapInstance())));
   }
 
   @Test
