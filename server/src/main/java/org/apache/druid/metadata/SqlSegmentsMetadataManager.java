@@ -57,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -207,6 +208,18 @@ public class SqlSegmentsMetadataManager implements SegmentsMetadataManager
   @GuardedBy("startStopPollLock")
   private @Nullable Future<?> periodicPollTaskFuture = null;
 
+  /**
+   * The {@link PeriodicDatabasePoll} associated with the currently-active periodic polling cycle, tracked
+   * independently of {@link #latestDatabasePoll}. A forced on-demand poll initiated via
+   * {@link #forceOrWaitOngoingDatabasePoll} before the very first periodic poll has started can replace
+   * {@code latestDatabasePoll} with an {@link OnDemandDatabasePoll} while a caller already parked on the
+   * periodic poll's {@link PeriodicDatabasePoll#firstPollCompletionFuture} is still waiting. If
+   * {@link #stopPollingDatabasePeriodically()} were to read {@code latestDatabasePoll} in that state, it
+   * would miss the pending periodic future; this field lets the stop paths finalize it regardless.
+   */
+  @GuardedBy("startStopPollLock")
+  private @Nullable PeriodicDatabasePoll activePeriodicDatabasePoll = null;
+
   /** The number of times {@link #startPollingDatabasePeriodically} was called. */
   @GuardedBy("startStopPollLock")
   private long startPollingCount = 0;
@@ -273,7 +286,18 @@ public class SqlSegmentsMetadataManager implements SegmentsMetadataManager
     ReentrantReadWriteLock.WriteLock lock = startStopPollLock.writeLock();
     lock.lock();
     try {
-      exec.shutdownNow();
+      // stop() can be invoked while periodic polling is still active (lifecycle teardown before
+      // the coordinator has called stopPollingDatabasePeriodically()). Delegate first so any
+      // in-flight PeriodicDatabasePoll has its firstPollCompletionFuture finalized before we
+      // shut the executor down; otherwise shutdownNow() drops queued tasks and any thread
+      // parked on firstPollCompletionFuture inside useLatestSnapshotIfWithinDelay() would hang
+      // for the lifetime of the JVM. writeLock is reentrant, so the nested acquire is safe.
+      if (isPollingDatabasePeriodically()) {
+        stopPollingDatabasePeriodically();
+      }
+      if (exec != null) {
+        exec.shutdownNow();
+      }
       exec = null;
     }
     finally {
@@ -296,6 +320,7 @@ public class SqlSegmentsMetadataManager implements SegmentsMetadataManager
 
       PeriodicDatabasePoll periodicDatabasePoll = new PeriodicDatabasePoll();
       latestDatabasePoll = periodicDatabasePoll;
+      activePeriodicDatabasePoll = periodicDatabasePoll;
 
       startPollingCount++;
       currentStartPollingOrder = startPollingCount;
@@ -493,6 +518,20 @@ public class SqlSegmentsMetadataManager implements SegmentsMetadataManager
       }
 
       periodicPollTaskFuture.cancel(false);
+      // Unblock any thread parked on firstPollCompletionFuture inside useLatestSnapshotIfWithinDelay().
+      // Without this, a caller that invoked a read (e.g. retrieveAllDataSources) while the very first
+      // scheduled poll was still pending would hang forever once polling is stopped, because the
+      // cancelled task will not complete the future. We finalize activePeriodicDatabasePoll rather than
+      // latestDatabasePoll because forceOrWaitOngoingDatabasePoll() can have already replaced the latter
+      // with an OnDemandDatabasePoll while the original periodic future is still pending.
+      // completeExceptionally is idempotent and atomic, so a race where the first poll just completed
+      // between cancel(false) above and this call is safe.
+      if (activePeriodicDatabasePoll != null) {
+        activePeriodicDatabasePoll.firstPollCompletionFuture.completeExceptionally(
+            new CancellationException(
+                "stopPollingDatabasePeriodically() called before the first poll completed"));
+        activePeriodicDatabasePoll = null;
+      }
       latestDatabasePoll = null;
 
       // NOT nulling dataSourcesSnapshot, allowing to query the latest polled data even when this SegmentsMetadataManager
