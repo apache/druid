@@ -24,11 +24,13 @@ import org.apache.druid.query.extraction.StringFormatExtractionFn;
 import org.apache.druid.query.extraction.SubstringDimExtractionFn;
 import org.apache.druid.query.filter.DruidObjectPredicate;
 import org.apache.druid.query.filter.StringPredicateDruidPredicateFactory;
+import org.apache.druid.query.filter.ValueMatcher;
 import org.apache.druid.segment.data.IndexedInts;
 import org.apache.druid.testing.InitializedNullHandlingTest;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.Collections;
 
 public class ConstantMultiValueDimensionSelectorTest extends InitializedNullHandlingTest
@@ -154,5 +156,23 @@ public class ConstantMultiValueDimensionSelectorTest extends InitializedNullHand
     Assertions.assertTrue(CONST_EXTRACTION_SELECTOR.makeValueMatcher(StringPredicateDruidPredicateFactory.equalTo("bill")).matches(false));
     Assertions.assertTrue(CONST_EXTRACTION_SELECTOR.makeValueMatcher(StringPredicateDruidPredicateFactory.equalTo("doug")).matches(false));
     Assertions.assertFalse(CONST_EXTRACTION_SELECTOR.makeValueMatcher(StringPredicateDruidPredicateFactory.equalTo("billy")).matches(false));
+  }
+
+  @Test
+  public void testValueMatcherUnknown()
+  {
+    final DimensionSelector withNull = DimensionSelector.multiConstant(Arrays.asList("billy", null));
+
+    ValueMatcher matcher = withNull.makeValueMatcher(StringPredicateDruidPredicateFactory.equalTo("billy"));
+    Assertions.assertTrue(matcher.matches(false));
+    Assertions.assertTrue(matcher.matches(true));
+
+    matcher = withNull.makeValueMatcher(StringPredicateDruidPredicateFactory.equalTo("douglas"));
+    Assertions.assertFalse(matcher.matches(false));
+    Assertions.assertTrue(matcher.matches(true));
+
+    matcher = CONST_SELECTOR.makeValueMatcher(StringPredicateDruidPredicateFactory.equalTo("debbie"));
+    Assertions.assertFalse(matcher.matches(false));
+    Assertions.assertFalse(matcher.matches(true));
   }
 }
