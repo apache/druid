@@ -70,6 +70,40 @@ public class PeriodGranularityTest
   }
 
   @Test
+  public void testCanBeMappedTo_calendarWeek()
+  {
+    final PeriodGranularity week = new PeriodGranularity(Period.weeks(1), null, DateTimeZone.UTC);
+    final PeriodGranularity sevenDays = new PeriodGranularity(Period.days(7), null, DateTimeZone.UTC);
+    final PeriodGranularity twoWeeks = new PeriodGranularity(Period.weeks(2), null, DateTimeZone.UTC);
+
+    // Sunday and Monday fall in one Thursday-based bucket, but in different calendar weeks.
+    final long sunday = DateTimes.of("2024-01-07").getMillis();
+    final long monday = DateTimes.of("2024-01-08").getMillis();
+    Assertions.assertEquals(sevenDays.bucketStart(sunday), sevenDays.bucketStart(monday));
+    Assertions.assertNotEquals(week.bucketStart(sunday), week.bucketStart(monday));
+    Assertions.assertFalse(sevenDays.canBeMappedTo(week));
+    Assertions.assertFalse(week.canBeMappedTo(sevenDays));
+    Assertions.assertFalse(week.canBeMappedTo(twoWeeks));
+    Assertions.assertFalse(new PeriodGranularity(Period.hours(42), null, DateTimeZone.UTC).canBeMappedTo(week));
+
+    Assertions.assertTrue(week.canBeMappedTo(week));
+    Assertions.assertTrue(sevenDays.canBeMappedTo(twoWeeks));
+    Assertions.assertTrue(new PeriodGranularity(Period.days(1), null, DateTimeZone.UTC).canBeMappedTo(week));
+    Assertions.assertTrue(UTC_PT1H.canBeMappedTo(week));
+  }
+
+  @Test
+  public void testCanBeMappedTo_calendarWeekWithDifferentZoneIds()
+  {
+    final PeriodGranularity week = new PeriodGranularity(Period.weeks(1), null, DateTimeZone.UTC);
+    final DateTimeZone gmt = DateTimes.inferTzFromString("Etc/GMT");
+    final PeriodGranularity sevenDays = new PeriodGranularity(Period.days(7), null, gmt);
+    Assertions.assertFalse(sevenDays.canBeMappedTo(week));
+    Assertions.assertFalse(week.canBeMappedTo(sevenDays));
+    Assertions.assertTrue(new PeriodGranularity(Period.days(1), null, gmt).canBeMappedTo(week));
+  }
+
+  @Test
   public void testCanBeMappedTo_sameHourlyAlignWithUtc()
   {
     Assertions.assertTrue(UTC_PT1H.canBeMappedTo(new PeriodGranularity(new Period("PT1H"), null, PACIFIC_TZ)));

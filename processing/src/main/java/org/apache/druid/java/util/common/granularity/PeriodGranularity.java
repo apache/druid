@@ -304,9 +304,7 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
         return false;
       }
       if (targetMonths == 0 && periodMonths == 0) {
-        // both periods have zero months, we only need to check standard seconds
-        // e.x. PT1H can be mapped to PT3H, PT15M can be mapped to PT1H
-        return targetStandardSeconds.get() % periodStandardSeconds.get() == 0;
+        return canMapBySeconds(target, periodStandardSeconds.get(), targetStandardSeconds.get());
       }
       // if we reach here, targetMonths != 0
       if (periodMonths == 0) {
@@ -341,9 +339,7 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
       if (targetUtcMappablePeriodSeconds.isEmpty()) {
         return false;
       }
-      // both periods have zero months, we only need to check standard seconds
-      // e.x. PT30M in Asia/Kolkata can be mapped to PT1H in America/Los_Angeles
-      return targetUtcMappablePeriodSeconds.get() % standardSeconds.get() == 0;
+      return canMapBySeconds(target, standardSeconds.get(), targetUtcMappablePeriodSeconds.get());
     } else {
       // can map if 1.target not have week/day/hour/minute/second, and 2.period can be mapped to day
       // e.x PT1H in America/Los_Angeles can be mapped to P1M in Asia/Shanghai
@@ -352,6 +348,19 @@ public class PeriodGranularity extends Granularity implements JsonSerializable
              && targetStandardSecondsIgnoringMonth.get() == 0
              && (3600 * 24) % standardSeconds.get() == 0;
     }
+  }
+
+  private boolean canMapBySeconds(PeriodGranularity target, long sourceSeconds, long targetSeconds)
+  {
+    if (targetSeconds % sourceSeconds != 0) {
+      return false;
+    }
+
+    // Without an explicit origin, truncate starts P1W on Monday and aligns P7D, P2W, etc. to Thursday
+    // (the local epoch). To divide both a seven-day week and the three-day offset, the source must divide a day.
+    final boolean calendarWeek = !isCompound && period.getWeeks() == 1;
+    final boolean targetCalendarWeek = !target.isCompound && target.period.getWeeks() == 1;
+    return calendarWeek == targetCalendarWeek || DateTimeConstants.SECONDS_PER_DAY % sourceSeconds == 0;
   }
 
   /**
