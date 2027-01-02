@@ -95,76 +95,10 @@ import java.util.function.Supplier;
 public class PlannerContext
 {
   /**
-   * @deprecated Use {@link QueryContextParameters#SQL_JOIN_ALGORITHM} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_JOIN_ALGORITHM = "sqlJoinAlgorithm";
-
-  /**
    * @deprecated Use {@link QueryContextParameters#ENABLE_RAC_OVER_WIRE} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_ENABLE_RAC_TRANSFER_OVER_WIRE = "enableRACOverWire";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_USE_BOUND_AND_SELECTORS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_USE_BOUNDS_AND_SELECTORS = "sqlUseBoundAndSelectors";
-
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_USE_BOUND_AND_SELECTORS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_SQL_USE_BOUNDS_AND_SELECTORS = false;
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_PULL_UP_LOOKUP} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_PULL_UP_LOOKUP = "sqlPullUpLookup";
-
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_PULL_UP_LOOKUP} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_SQL_PULL_UP_LOOKUP = true;
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_REVERSE_LOOKUP} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_REVERSE_LOOKUP = "sqlReverseLookup";
-
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_REVERSE_LOOKUP} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_SQL_REVERSE_LOOKUP = true;
-
-  /**
-   * Returns the join algorithm specified in a query context.
-   *
-   * @deprecated Use {@link QueryContext#getOrDefault(QueryContextParameter)} with
-   * {@link QueryContextParameters#SQL_JOIN_ALGORITHM} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static JoinAlgorithm getJoinAlgorithm(QueryContext queryContext)
-  {
-    return queryContext.getOrDefault(QueryContextParameters.SQL_JOIN_ALGORITHM);
-  }
-
-  /**
-   * Returns the join algorithm specified in a query context.
-   *
-   * @deprecated Use {@link QueryContext#getOrDefault(QueryContextParameter)} with
-   * {@link QueryContextParameters#SQL_JOIN_ALGORITHM} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static JoinAlgorithm getJoinAlgorithm(Map<String, Object> queryContext)
-  {
-    return getJoinAlgorithm(QueryContext.of(queryContext));
-  }
 
   // DataContext keys
   public static final String DATA_CTX_AUTHENTICATION_RESULT = "authenticationResult";

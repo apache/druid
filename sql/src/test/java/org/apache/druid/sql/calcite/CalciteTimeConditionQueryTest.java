@@ -28,7 +28,6 @@ import org.apache.druid.java.util.common.granularity.Granularities;
 import org.apache.druid.query.Druids;
 import org.apache.druid.query.GlobalTableDataSource;
 import org.apache.druid.query.LookupDataSource;
-import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.RestrictedDataSource;
 import org.apache.druid.query.TableDataSource;
@@ -160,7 +159,10 @@ public class CalciteTimeConditionQueryTest extends BaseCalciteQueryTest
   {
     final Map<String, Object> context = ImmutableMap.<String, Object>builder()
                                                     .putAll(makeContext("2000/2001"))
-                                                    .put(QueryContexts.TIME_BOUNDARY_PLANNING_KEY, true)
+                                                    .put(
+                                                        QueryContextParameters.ENABLE_TIME_BOUNDARY_PLANNING.getName(),
+                                                        true
+                                                    )
                                                     .build();
 
     testQuery(

@@ -23,10 +23,10 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import org.apache.druid.msq.sql.MSQTaskSqlEngine;
 import org.apache.druid.query.JoinAlgorithm;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.sql.calcite.CalciteTimeConditionQueryTest;
 import org.apache.druid.sql.calcite.QueryTestBuilder;
 import org.apache.druid.sql.calcite.SqlTestFrameworkConfig;
-import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -56,7 +56,7 @@ public class CalciteTimeConditionQueryMSQTest extends CalciteTimeConditionQueryT
     final Map<String, Object> context = ImmutableMap.<String, Object>builder()
                                                     .putAll(makeContext("2000/2001"))
                                                     .put(
-                                                        PlannerContext.CTX_SQL_JOIN_ALGORITHM,
+                                                        QueryContextParameters.SQL_JOIN_ALGORITHM.getName(),
                                                         JoinAlgorithm.SORT_MERGE.toString()
                                                     )
                                                     .build();

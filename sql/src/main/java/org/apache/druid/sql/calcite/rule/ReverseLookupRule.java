@@ -40,7 +40,6 @@ import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.context.QueryContextParameters;
-import org.apache.druid.query.extraction.MapLookupExtractor;
 import org.apache.druid.query.filter.InDimFilter;
 import org.apache.druid.query.lookup.LookupExtractionFn;
 import org.apache.druid.query.lookup.LookupExtractor;
@@ -78,28 +77,6 @@ import java.util.Set;
 @Value.Enclosing
 public class ReverseLookupRule extends RelRule<ReverseLookupRule.Config> implements SubstitutionRule
 {
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_REVERSE_LOOKUP_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_THRESHOLD = "sqlReverseLookupThreshold";
-
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_REVERSE_LOOKUP_THRESHOLD} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final int DEFAULT_THRESHOLD = 10000;
-
-  /**
-   * Context parameter for tests, to allow us to confirm that this rule doesn't do too many calls to
-   * {@link InDimFilter#optimize}. This is important because certain lookup implementations, most
-   * prominently {@link MapLookupExtractor}, do a full iteration of the map for each call to
-   * {@link LookupExtractor#unapplyAll}, which may be called by {@link InDimFilter#optimize}.
-   * @deprecated Use {@link QueryContextParameters#MAX_OPTIMIZE_COUNT_FOR_DRUID_REVERSE_LOOKUP_RULE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_MAX_OPTIMIZE_COUNT = "maxOptimizeCountForDruidReverseLookupRule";
-
   private final PlannerContext plannerContext;
 
   public ReverseLookupRule(final PlannerContext plannerContext)
