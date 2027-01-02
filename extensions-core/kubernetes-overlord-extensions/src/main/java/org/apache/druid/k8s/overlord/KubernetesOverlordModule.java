@@ -53,6 +53,7 @@ import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.apache.druid.java.util.common.logger.Logger;
+import org.apache.druid.k8s.overlord.common.DruidK8sConstants;
 import org.apache.druid.k8s.overlord.common.DruidKubernetesCachingClient;
 import org.apache.druid.k8s.overlord.common.DruidKubernetesClient;
 import org.apache.druid.k8s.overlord.common.httpclient.DruidKubernetesHttpClientFactory;
@@ -314,14 +315,19 @@ public class KubernetesOverlordModule implements DruidModule
       );
     }
 
+    final String runnerType = properties.getProperty(DruidK8sConstants.RUNNER_TYPE_PROPERTY);
+
     if (MultiContainerTaskAdapter.TYPE.equals(adapter) || kubernetesTaskRunnerConfig.isSidecarSupport()) {
       return new MultiContainerTaskAdapter(
+          client,
+          kubernetesTaskRunnerConfig.getNamespace(),
           client,
           kubernetesTaskRunnerConfig,
           taskConfig,
           druidNode,
           smileMapper,
-          taskLogs
+          taskLogs,
+          runnerType
       );
     } else if (PodTemplateTaskAdapter.TYPE.equals(adapter)) {
       return new PodTemplateTaskAdapter(
@@ -330,16 +336,20 @@ public class KubernetesOverlordModule implements DruidModule
           druidNode,
           smileMapper,
           taskLogs,
-          new DynamicConfigPodTemplateSelector(properties, kubernetesTaskRunnerConfig)
+          new DynamicConfigPodTemplateSelector(properties, kubernetesTaskRunnerConfig),
+          runnerType
       );
     } else {
       return new SingleContainerTaskAdapter(
+          client,
+          kubernetesTaskRunnerConfig.getNamespace(),
           client,
           kubernetesTaskRunnerConfig,
           taskConfig,
           druidNode,
           smileMapper,
-          taskLogs
+          taskLogs,
+          runnerType
       );
     }
   }

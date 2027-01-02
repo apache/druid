@@ -144,6 +144,14 @@ SCONFIG=$(eval echo \$$(echo $SCONFIG))
 if [ -n "${SCONFIG}" ]
 then
     cp -f "${SCONFIG}" $SERVICE_CONF_DIR/runtime.properties
+
+    # The copy replaces the properties set from the environment above, so set the ones the Overlord passes again
+    if [ -n "$druid_indexer_runner_type" ]; then
+        setKey $SERVICE druid.indexer.runner.type "$druid_indexer_runner_type"
+    fi
+    if [ -n "$druid_indexer_task_encapsulatedTask" ]; then
+        setKey $SERVICE druid.indexer.task.encapsulatedTask "$druid_indexer_task_encapsulatedTask"
+    fi
 fi
 
 if [ -n "$DRUID_LOG_LEVEL" ]
