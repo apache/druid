@@ -22,6 +22,7 @@ package org.apache.druid.sql.calcite;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import org.apache.calcite.avatica.SqlType;
+import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.HumanReadableBytes;
 import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.StringUtils;
@@ -78,6 +79,8 @@ import org.apache.druid.sql.calcite.util.SqlTestFramework.StandardComponentSuppl
 import org.apache.druid.sql.http.SqlParameter;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -7559,6 +7562,42 @@ public class CalciteArraysQueryTest extends BaseCalciteQueryTest
                 new Object[]{"null", null, null, null}
             )
         )
+        .run();
+  }
+
+  @Test
+  public void testConstantTimeArraysWithTimeZone()
+  {
+    // Array elements are UTC milliseconds, and both literals are midnight in Los Angeles.
+    final long midnight = DateTimes.of("2000-01-01T00:00:00-08:00").getMillis();
+    testBuilder()
+        .sql("""
+            SELECT
+              ARRAY[TIMESTAMP '2000-01-01 00:00:00', NULL],
+              ARRAY[DATE '2000-01-01', NULL]
+            FROM foo
+            LIMIT 1""")
+        .queryContext(
+            QueryContext.builder()
+                        .putAll(QUERY_CONTEXT_LOS_ANGELES)
+                        .put(QueryContextParameters.SQL_STRINGIFY_ARRAYS, false)
+                        .toMap()
+        )
+        .expectedResults(
+            ImmutableList.of(new Object[]{Arrays.asList(midnight, null), Arrays.asList(midnight, null)})
+        )
+        .run();
+  }
+
+  @NotYetSupported({Modes.UNNEST_INLINED, Modes.DD_UNNEST_INLINED})
+  @ParameterizedTest
+  @ValueSource(strings = {"TIMESTAMP '2000-01-01 00:00:00'", "DATE '2000-01-01'"})
+  public void testUnnestConstantTimeArraysWithTimeZone(final String literal)
+  {
+    testBuilder()
+        .sql(StringUtils.format("SELECT t = %1$s FROM foo, UNNEST(ARRAY[%1$s]) AS u(t) LIMIT 1", literal))
+        .queryContext(QUERY_CONTEXT_LOS_ANGELES)
+        .expectedResults(ImmutableList.of(new Object[]{true}))
         .run();
   }
 }
