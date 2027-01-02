@@ -19,6 +19,8 @@
 
 package org.apache.druid.java.util.common.parsers;
 
+import org.apache.druid.utils.CloseableUtils;
+
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -106,11 +108,9 @@ public interface CloseableIterator<T> extends Iterator<T>, Closeable
       @Override
       public void close() throws IOException
       {
-        outerIterator.close();
-        if (currInnerIterator != null) {
-          currInnerIterator.close();
-          currInnerIterator = null;
-        }
+        final CloseableIterator<R> innerIterator = currInnerIterator;
+        currInnerIterator = null;
+        CloseableUtils.closeAll(outerIterator, innerIterator);
       }
     };
   }
