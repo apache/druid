@@ -294,8 +294,28 @@ FROM test_unnest,
 WHERE c_long IN (0,
                  1,
                  2);
-QueryInterruptedException
-!error
++-----+
+| col |
++-----+
+|     |
+|     |
+|     |
+| 1   |
+| 1   |
+| 1   |
+| 2   |
+| 2   |
+| 2   |
+| 3   |
+| 3   |
+| 3   |
+|     |
+|     |
+|     |
++-----+
+(15 rows)
+
+!ok
 
 #-------------------------------------------------------------------------
 # TESTCASE: test_json_funcs TEST_ID: A1_B5_C2

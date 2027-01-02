@@ -38,6 +38,7 @@ import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.util.ImmutableBitSet;
+import org.apache.druid.error.DruidException;
 import org.apache.druid.sql.calcite.planner.PlannerContext;
 import org.apache.druid.sql.calcite.rel.DruidCorrelateUnnestRel;
 import org.apache.druid.sql.calcite.rel.DruidRel;
@@ -114,11 +115,8 @@ public class DruidCorrelateUnnestRule extends RelRule<DruidCorrelateUnnestRule.C
     final RexNode newUnnestRexNode;
     final ImmutableBitSet requiredCols;
 
-    // the partial query should in a SELECT_PROJECT stage
-    // the right no expressions and just a reference (ask G/C)
-    if (left.getPartialDruidQuery().stage() == PartialDruidQuery.Stage.SELECT_PROJECT
-      //&& RelOptUtil.InputFinder.bits(right.getInputRexNode()).isEmpty()
-    ) {
+    // If the left side is in SELECT_PROJECT stage, pull its projection above the Correlate.
+    if (left.getPartialDruidQuery().stage() == PartialDruidQuery.Stage.SELECT_PROJECT) {
       // Swap the left-side projection above the Correlate, so the left side is a simple scan or mapping. This helps us
       // avoid subqueries.
       final RelNode leftScan = left.getPartialDruidQuery().getScan();
@@ -180,8 +178,17 @@ public class DruidCorrelateUnnestRule extends RelRule<DruidCorrelateUnnestRule.C
                 )
             );
 
-    relBuilder.convert(correlate.getRowType(), false);
     final RelNode build = relBuilder.build();
+
+    // The rewrite must keep the row type, nullability included. Fail loudly rather than cast a mismatch away.
+    if (!RelOptUtil.areRowTypesEqual(build.getRowType(), correlate.getRowType(), false)) {
+      throw DruidException.defensive(
+          "Unnest rewrite changed the row type from [%s] to [%s]",
+          correlate.getRowType().getFullTypeString(),
+          build.getRowType().getFullTypeString()
+      );
+    }
+
     call.transformTo(build);
   }
 
