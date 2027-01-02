@@ -111,6 +111,7 @@
           "ingestion/streaming",
           "ingestion/supervisor",
           "ingestion/kafka-ingestion",
+          "ingestion/kafka-share-group-ingestion",
           "ingestion/kinesis-ingestion"
         ]
       },
