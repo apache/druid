@@ -28,10 +28,12 @@ import org.apache.druid.client.TimelineServerView;
 import org.apache.druid.client.coordinator.CoordinatorClient;
 import org.apache.druid.discovery.DruidNodeDiscoveryProvider;
 import org.apache.druid.guice.annotations.EscalatedClient;
+import org.apache.druid.guice.annotations.Self;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.http.client.HttpClient;
 import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.rpc.indexing.OverlordClient;
+import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthenticationResult;
 import org.apache.druid.server.security.AuthorizerMapper;
@@ -64,6 +66,7 @@ public class SystemSchemaProvider implements SchemaProvider
   private final PlannerConfig plannerConfig;
   private final QueryConfigProvider queryConfigProvider;
   private final Properties properties;
+  private final DruidNode selfNode;
   private final Set<String> allTableNames;
 
   @Inject
@@ -82,6 +85,7 @@ public class SystemSchemaProvider implements SchemaProvider
       final PlannerConfig plannerConfig,
       final QueryConfigProvider queryConfigProvider,
       final Properties properties,
+      @Self final DruidNode selfNode,
       final AuthConfig authConfig
   )
   {
@@ -99,6 +103,7 @@ public class SystemSchemaProvider implements SchemaProvider
     this.plannerConfig = withSystemTableAuthorization(plannerConfig, authConfig);
     this.queryConfigProvider = queryConfigProvider;
     this.properties = properties;
+    this.selfNode = selfNode;
     this.allTableNames = computeAllTableNames(plannerConfig);
   }
 
@@ -160,6 +165,7 @@ public class SystemSchemaProvider implements SchemaProvider
         plannerConfig,
         queryConfigProvider,
         properties,
+        selfNode,
         authenticationResult,
         allTableNames
     );

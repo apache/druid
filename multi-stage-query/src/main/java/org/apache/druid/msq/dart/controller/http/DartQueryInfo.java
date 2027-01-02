@@ -189,6 +189,12 @@ public class DartQueryInfo implements QueryInfo
     return dartQueryId;
   }
 
+  @Override
+  public String server()
+  {
+    return controllerHost;
+  }
+
   /**
    * Returns a copy of this instance with the given durationMs.
    */

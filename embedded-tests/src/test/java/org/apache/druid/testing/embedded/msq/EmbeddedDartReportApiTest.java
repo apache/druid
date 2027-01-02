@@ -194,9 +194,11 @@ public class EmbeddedDartReportApiTest extends BaseDartQueryTest
 
     // Query sys.queries to find the recently-finished query.
     final String sysQueriesText = cluster.callApi().runSql(
-        "SELECT engine, state, info FROM sys.queries\n"
-        + "WHERE engine = 'msq-dart'\n"
-        + "AND info LIKE '%%%s%%'",
+        """
+        SELECT engine, state, info, server, server_type
+        FROM sys.queries
+        WHERE engine = 'msq-dart' AND info LIKE '%%%s%%'
+        """,
         sqlQueryId
     ).trim();
 
@@ -205,6 +207,8 @@ public class EmbeddedDartReportApiTest extends BaseDartQueryTest
 
     Assertions.assertEquals("msq-dart", sysQueriesResult[0]);
     Assertions.assertEquals("SUCCESS", sysQueriesResult[1]);
+    Assertions.assertEquals(broker1.bindings().selfNode().getHostAndPortToUse(), sysQueriesResult[3]);
+    Assertions.assertEquals("broker", sysQueriesResult[4]);
 
     final DartQueryInfo sysQueriesQueryInfo = (DartQueryInfo) broker1.bindings().jsonMapper().readValue(
         sysQueriesResult[2],

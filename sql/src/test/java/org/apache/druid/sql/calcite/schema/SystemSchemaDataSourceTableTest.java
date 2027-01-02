@@ -32,8 +32,8 @@ import org.junit.jupiter.api.Test;
 public class SystemSchemaDataSourceTableTest
 {
   /**
-   * The segment, server segment and supervisor tables offer a native datasource only when the Druid engine is enabled for
-   * system tables.
+   * The segment, server segment, supervisor and query tables offer a native datasource only when the Druid engine is
+   * enabled for system tables.
    */
   @Test
   public void testSystemTablesOfferDataSourceOnlyWhenEnabled()
@@ -52,6 +52,11 @@ public class SystemSchemaDataSourceTableTest
     final DruidTable supervisors = new SystemSchema.SupervisorsTable(null, null, null, true).asDataSourceTable();
     Assertions.assertInstanceOf(SupervisorsDataSourceTable.class, supervisors);
     Assertions.assertEquals("supervisors", ((SystemTableDataSource) supervisors.getDataSource()).getTable());
+    Assertions.assertNull(new SystemSchema.QueriesTable(null, null, null, null, null, false).asDataSourceTable());
+    Assertions.assertInstanceOf(
+        QueriesDataSourceTable.class,
+        new SystemSchema.QueriesTable(null, null, null, null, null, true).asDataSourceTable()
+    );
   }
 
   /**

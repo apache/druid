@@ -415,6 +415,7 @@ public class SysSegmentsSqlBenchmark
         plannerConfig,
         new DefaultQueryConfig(null),
         enabledDruidEngineProperties(),
+        CalciteTests.mockCoordinatorNode(),
         new AuthConfig()
     );
     final DruidSchemaCatalogProvider schemaProvider = QueryFrameworkUtils.createMockRootSchemaProvider(

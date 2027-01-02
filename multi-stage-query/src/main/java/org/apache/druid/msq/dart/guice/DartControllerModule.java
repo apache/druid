@@ -55,6 +55,7 @@ import org.apache.druid.msq.dart.controller.DartMessageRelays;
 import org.apache.druid.msq.dart.controller.DartTableInputSpecSlicerProvider;
 import org.apache.druid.msq.dart.controller.DartWorkerSyncer;
 import org.apache.druid.msq.dart.controller.http.DartQueryInfo;
+import org.apache.druid.msq.dart.controller.sql.DartRunningQueryProvider;
 import org.apache.druid.msq.dart.controller.sql.DartSqlClientFactory;
 import org.apache.druid.msq.dart.controller.sql.DartSqlClientFactoryImpl;
 import org.apache.druid.msq.dart.controller.sql.DartSqlClients;
@@ -66,6 +67,8 @@ import org.apache.druid.query.DefaultQueryConfig;
 import org.apache.druid.query.QueryConfigProvider;
 import org.apache.druid.rpc.ServiceClientFactory;
 import org.apache.druid.server.DruidNode;
+import org.apache.druid.server.system.module.SystemTableModule;
+import org.apache.druid.server.system.table.query.RunningQueryProvider;
 import org.apache.druid.sql.SqlStatementFactory;
 import org.apache.druid.sql.SqlToolbox;
 import org.apache.druid.sql.calcite.run.SqlEngine;
@@ -89,6 +92,12 @@ public class DartControllerModule implements DruidModule
   {
     if (DartModules.isDartEnabled(properties)) {
       binder.install(new ActualModule());
+      if (SystemTableModule.isEnabled(properties)) {
+        Multibinder.newSetBinder(binder, RunningQueryProvider.class)
+                   .addBinding()
+                   .to(DartRunningQueryProvider.class)
+                   .in(LazySingleton.class);
+      }
     }
   }
 

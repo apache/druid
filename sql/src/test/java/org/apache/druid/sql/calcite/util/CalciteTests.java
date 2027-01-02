@@ -423,6 +423,7 @@ public class CalciteTests
         plannerConfig,
         new DefaultQueryConfig(null),
         new Properties(),
+        new DruidNode("broker", "localhost", false, 8082, null, true, false),
         new AuthConfig()
     );
   }
