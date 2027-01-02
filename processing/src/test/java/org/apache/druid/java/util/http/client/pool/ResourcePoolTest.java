@@ -20,17 +20,22 @@
 package org.apache.druid.java.util.http.client.pool;
 
 import com.google.common.util.concurrent.UncheckedExecutionException;
+import org.apache.druid.java.util.common.Cleaners;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.testing.junit.LoggerCaptureExtension;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 import javax.annotation.Nullable;
+import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -201,6 +206,154 @@ public class ResourcePoolTest
     reused.returnResource();
     Assertions.assertEquals("billy#0", extra.awaitResource());
     extra.release();
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testCleanerReturnsAbandonedResource(final ResourcePool.Implementation implementation) throws Exception
+  {
+    final AtomicReference<Runnable> cleanup = new AtomicReference<>();
+    try (final MockedStatic<Cleaners> cleaners = captureCleanup(cleanup)) {
+      final ResourcePool<String, String> pool = createPool(implementation, 1, NEVER_EXPIRES, false);
+      final ResourceContainer<String> resource = pool.take("cleaner-return");
+      final Runnable action = cleanup.get();
+      final BackgroundTake waiting = BackgroundTake.start(pool, "cleaner-return");
+      Assertions.assertTrue(waiting.isBlocked());
+
+      action.run();
+      action.run();
+
+      Assertions.assertThrows(IllegalStateException.class, resource::get);
+      Assertions.assertEquals("cleaner-return#0", waiting.awaitResource());
+      waiting.release();
+      Assertions.assertEquals(List.of("cleaner-return#0"), factory.opened());
+      Assertions.assertEquals(2, pool.drainStats().get("cleaner-return").returned());
+      Assertions.assertEquals(
+          1,
+          logger.getLogEvents().stream()
+                .filter(event -> event.getMessage().getFormattedMessage().contains("potential resource leak"))
+                .filter(event -> event.getMessage().getFormattedMessage().contains("cleaner-return"))
+                .count()
+      );
+      pool.close();
+    }
+  }
+
+  /**
+   * Uses the real cleaner to verify that an abandoned container can be garbage-collected, i.e. that nothing in the
+   * cleanup action keeps it reachable.
+   */
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  @Timeout(60)
+  public void testGarbageCollectionReturnsAbandonedResource(final ResourcePool.Implementation implementation)
+      throws InterruptedException
+  {
+    final ResourcePool<String, String> pool = createPool(implementation, 1, NEVER_EXPIRES, false);
+    takeAndAbandon(pool, "gc-return");
+
+    for (int i = 0; i < 6000 && pool.drainStats().get("gc-return").used() != 0; i++) {
+      System.gc();
+      @SuppressWarnings("unused")
+      final byte[] garbage = new byte[10_000_000];
+      Thread.sleep(10);
+    }
+
+    Assertions.assertEquals(0, pool.drainStats().get("gc-return").used());
+    final ResourceContainer<String> reused = pool.take("gc-return");
+    Assertions.assertEquals("gc-return#0", reused.get());
+    reused.returnResource();
+    pool.close();
+  }
+
+  /**
+   * Separate method so that no reference to the container stays on the test method's stack.
+   */
+  private static void takeAndAbandon(final ResourcePool<String, String> pool, final String key)
+  {
+    Assertions.assertNotNull(pool.take(key).get());
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testExplicitReturnDisablesCleanerFallback(final ResourcePool.Implementation implementation)
+  {
+    final AtomicReference<Runnable> cleanup = new AtomicReference<>();
+    try (final MockedStatic<Cleaners> cleaners = captureCleanup(cleanup)) {
+      final ResourcePool<String, String> pool = createPool(implementation, 1, NEVER_EXPIRES, false);
+      final ResourceContainer<String> resource = pool.take("explicit-return");
+      final Runnable action = cleanup.get();
+
+      resource.returnResource();
+      action.run();
+
+      final ResourcePool.Stats stats = pool.drainStats().get("explicit-return");
+      Assertions.assertEquals(1, stats.returned());
+      Assertions.assertEquals(1, stats.idle());
+      Assertions.assertEquals(0, stats.used());
+      Assertions.assertTrue(factory.closed().isEmpty());
+      Assertions.assertFalse(
+          logger.getLogEvents().stream()
+                .anyMatch(event -> event.getMessage().getFormattedMessage().contains("explicit-return"))
+      );
+      pool.close();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testCleanerClosesAbandonedResourceAfterPoolClose(final ResourcePool.Implementation implementation)
+  {
+    final AtomicReference<Runnable> cleanup = new AtomicReference<>();
+    try (final MockedStatic<Cleaners> cleaners = captureCleanup(cleanup)) {
+      final ResourcePool<String, String> pool = createPool(implementation, 1, NEVER_EXPIRES, false);
+      final ResourceContainer<String> resource = pool.take("cleaner-close");
+      final Runnable action = cleanup.get();
+      Assertions.assertEquals("cleaner-close#0", resource.get());
+      pool.close();
+
+      action.run();
+      action.run();
+
+      Assertions.assertEquals(List.of("cleaner-close#0"), factory.closed());
+      Assertions.assertThrows(IllegalStateException.class, resource::get);
+    }
+  }
+
+  @Test
+  public void testCleanerLogsFailedReturnInsteadOfThrowing()
+  {
+    final AtomicReference<Runnable> cleanup = new AtomicReference<>();
+    try (final MockedStatic<Cleaners> cleaners = captureCleanup(cleanup)) {
+      final ResourcePool<String, String> pool =
+          createPool(ResourcePool.Implementation.RETAINING, 1, NEVER_EXPIRES, false);
+      final ResourceContainer<String> resource = pool.take("cleaner-fail");
+      final Runnable action = cleanup.get();
+      pool.close();
+      factory.failClose("cleaner-fail#0", new ISE("close blew up"));
+
+      Assertions.assertDoesNotThrow(action::run);
+
+      Assertions.assertTrue(
+          logger.getLogEvents().stream().anyMatch(
+              event -> event.getMessage().getFormattedMessage()
+                            .equals("Failed to return leaked resource at key[cleaner-fail]")
+                       && event.getThrown() instanceof ISE
+          )
+      );
+      Reference.reachabilityFence(resource);
+    }
+  }
+
+  private static MockedStatic<Cleaners> captureCleanup(final AtomicReference<Runnable> cleanup)
+  {
+    final MockedStatic<Cleaners> cleaners = Mockito.mockStatic(Cleaners.class);
+    cleaners.when(() -> Cleaners.register(Mockito.any(), Mockito.any(Runnable.class))).thenAnswer(invocation -> {
+      final Runnable action = invocation.getArgument(1);
+      cleanup.set(action);
+      return (Cleaners.Cleanable) action::run;
+    });
+    return cleaners;
   }
 
   @ParameterizedTest

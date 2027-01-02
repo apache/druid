@@ -19,9 +19,11 @@
 
 package org.apache.druid.java.util.emitter;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Predicates;
 import com.google.common.collect.Maps;
+import org.apache.druid.java.util.common.Cleaners;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.logger.Logger;
@@ -29,7 +31,9 @@ import org.apache.druid.java.util.emitter.service.AlertBuilder;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
 
 import javax.annotation.Nullable;
+import java.lang.ref.Reference;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * {@link Logger} which also has an {@link ServiceEmitter}. Primarily useful for constructing and emitting "alerts" in
@@ -121,32 +125,40 @@ public class EmittingLogger extends Logger
     private final Throwable t;
     private final boolean isError;
 
-    private volatile boolean emitted = false;
+    private final AtomicBoolean emitted = new AtomicBoolean(false);
+    private final Cleaners.Cleanable cleanable;
 
-    private LoggingAlertBuilder(Throwable t, String description, ServiceEmitter emitter, boolean isError)
+    @VisibleForTesting
+    LoggingAlertBuilder(Throwable t, String description, ServiceEmitter emitter, boolean isError)
     {
       super(description, emitter);
       this.t = t;
       this.isError = isError;
       addThrowable(t);
+      final AtomicBoolean emissionState = emitted;
+      final EmittingLogger logger = EmittingLogger.this;
+      cleanable = Cleaners.register(this, () -> {
+        if (emissionState.compareAndSet(false, true)) {
+          logger.warn("Alert was not emitted: %s", description);
+        }
+      });
     }
 
     @Override
     public void emit()
     {
-      logIt("%s: %s");
-
-      emitted = true;
-
-      super.emit();
-    }
-
-    @Override
-    protected void finalize()
-    {
-      if (!emitted) {
-        logIt("Alert not emitted, emitting. %s: %s");
-        super.emit();
+      try {
+        logIt("%s: %s");
+        emitted.set(true);
+        try {
+          super.emit();
+        }
+        finally {
+          cleanable.clean();
+        }
+      }
+      finally {
+        Reference.reachabilityFence(this);
       }
     }
 

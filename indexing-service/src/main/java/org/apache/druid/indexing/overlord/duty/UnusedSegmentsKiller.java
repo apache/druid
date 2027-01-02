@@ -318,7 +318,13 @@ public class UnusedSegmentsKiller implements OverlordDuty
       emitMetric(Metric.QUEUE_RESET_TIME, resetDuration.millisElapsed(), null);
     }
     catch (Throwable t) {
-      log.makeAlert(t, "Error while resetting kill queue.");
+      try {
+        log.makeAlert(t, "Error while resetting kill queue.").emit();
+      }
+      catch (Exception reportingException) {
+        // Reporting failures must not prevent the queued kill jobs from starting.
+        log.warn(reportingException, "Failed to report kill queue reset failure.");
+      }
     }
   }
 
@@ -363,8 +369,14 @@ public class UnusedSegmentsKiller implements OverlordDuty
       currentTaskInfo.set(new TaskInfo(taskId, taskFuture));
     }
     catch (Throwable t) {
-      log.makeAlert(t, "Error while processing kill queue.");
       currentTaskInfo.set(null);
+      try {
+        log.makeAlert(t, "Error while processing kill queue.").emit();
+      }
+      catch (Exception reportingException) {
+        // Reporting failures must not prevent the kill queue state from being cleared.
+        log.warn(reportingException, "Failed to report kill queue processing failure.");
+      }
     }
   }
 
