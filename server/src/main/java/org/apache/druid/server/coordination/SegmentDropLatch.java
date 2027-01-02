@@ -70,6 +70,44 @@ public class SegmentDropLatch
   }
 
   /**
+   * Returns whether this latch is still {@link State#PENDING}, i.e. the drop has neither started nor been cancelled.
+   */
+  public boolean isPending()
+  {
+    synchronized (lock) {
+      return state == State.PENDING;
+    }
+  }
+
+  /**
+   * Returns whether this latch has reached {@link State#DONE}.
+   */
+  public boolean isDone()
+  {
+    synchronized (lock) {
+      return state == State.DONE;
+    }
+  }
+
+  /**
+   * Waits for an already-started drop to finish without cancelling a {@link State#PENDING} drop.
+   *
+   * @return true if this latch has reached {@link State#DONE}, false if it is still {@link State#PENDING}
+   */
+  public boolean awaitIfStarted() throws InterruptedException
+  {
+    synchronized (lock) {
+      if (state == State.PENDING) {
+        return false;
+      }
+      while (state != State.DONE) {
+        lock.wait();
+      }
+      return true;
+    }
+  }
+
+  /**
    * Cancels this latch if the drop has not yet begun to execute. Otherwise, waits for the drop to finish.
    * Once this method returns, the drop is definitely no longer scheduled (it has either been canceled, or has
    * already happened).
