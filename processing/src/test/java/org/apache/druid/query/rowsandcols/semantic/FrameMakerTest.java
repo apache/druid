@@ -20,6 +20,7 @@
 package org.apache.druid.query.rowsandcols.semantic;
 
 import org.apache.druid.frame.Frame;
+import org.apache.druid.query.ResourceLimitExceededException;
 import org.apache.druid.query.rowsandcols.ArrayListRowsAndColumnsTest;
 import org.apache.druid.query.rowsandcols.MapOfColumnsRowsAndColumns;
 import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
@@ -28,6 +29,8 @@ import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import java.util.Iterator;
 
 public class FrameMakerTest
 {
@@ -38,6 +41,55 @@ public class FrameMakerTest
                                                          .add("m1", ColumnType.LONG)
                                                          .add("m2", ColumnType.LONG)
                                                          .build();
+
+  @Test
+  public void testResultFramesRetryTheRejectedRow()
+  {
+    final long[] values = new long[1_000];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = i;
+    }
+    final DefaultFrameMaker maker = new DefaultFrameMaker(
+        MapOfColumnsRowsAndColumns.builder().add("value", values).build(),
+        512
+    );
+    int index = 0;
+    int frameCount = 0;
+    for (final Frame frame : maker.toColumnBasedFrames()) {
+      frameCount++;
+      final ColumnAccessor column = new ColumnBasedFrameRowsAndColumns(frame, maker.computeSignature())
+          .findColumn("value").toAccessor();
+      for (int i = 0; i < frame.numRows(); i++) {
+        Assertions.assertEquals(index++, column.getLong(i));
+      }
+    }
+    Assertions.assertTrue(frameCount > 1);
+    Assertions.assertEquals(values.length, index);
+    Assertions.assertThrows(ResourceLimitExceededException.class, maker::toColumnBasedFrame);
+  }
+
+  @Test
+  public void testEmptyResultRetainsOneFrame()
+  {
+    final FrameMaker maker = new DefaultFrameMaker(
+        MapOfColumnsRowsAndColumns.builder().add("value", new long[0]).build()
+    );
+    final Iterator<Frame> frames = maker.toColumnBasedFrames().iterator();
+    Assertions.assertEquals(0, frames.next().numRows());
+    Assertions.assertFalse(frames.hasNext());
+  }
+
+  @Test
+  public void testResultRowTooLarge()
+  {
+    final DefaultFrameMaker maker = new DefaultFrameMaker(
+        MapOfColumnsRowsAndColumns.builder().add("value", ColumnType.STRING, "small", "x".repeat(1_024)).build(),
+        512
+    );
+    final Iterator<Frame> frames = maker.toColumnBasedFrames().iterator();
+    Assertions.assertEquals(1, frames.next().numRows());
+    Assertions.assertThrows(ResourceLimitExceededException.class, frames::next);
+  }
 
   @Test
   public void testFrameMaker()

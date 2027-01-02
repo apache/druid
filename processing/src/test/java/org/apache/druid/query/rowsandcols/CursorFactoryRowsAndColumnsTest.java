@@ -20,6 +20,7 @@
 package org.apache.druid.query.rowsandcols;
 
 import org.apache.druid.query.ResourceLimitExceededException;
+import org.apache.druid.query.rowsandcols.column.ColumnAccessor;
 import org.apache.druid.query.rowsandcols.concrete.ColumnBasedFrameRowsAndColumns;
 import org.apache.druid.query.rowsandcols.concrete.ColumnBasedFrameRowsAndColumnsTest;
 import org.apache.druid.segment.CursorFactory;
@@ -41,25 +42,33 @@ public class CursorFactoryRowsAndColumnsTest extends RowsAndColumnsTestBase
       CursorFactoryRowsAndColumnsTest::buildFrame;
 
   /**
-   * Rows that fit in a single frame of the bounded allocator are all retained with their original values.
-   * Exceeding the frame's capacity must fail instead of returning a truncated row count.
+   * Rows that don't fit in one frame are written into several, and keep their values and order.
+   * Only a row that doesn't fit in an empty frame fails.
    */
   @Test
-  public void testMaterializationFailsOnlyWhenFrameIsFull()
+  public void testMaterializationWritesRowsIntoSeveralFramesAndFailsOnlyForARowTooLargeForOne()
   {
-    final CursorFactoryRowsAndColumns fittingRows = smallMaterializer(2);
+    final CursorFactoryRowsAndColumns fittingRows = smallMaterializer(2, 512);
     Assertions.assertEquals(2, fittingRows.numRows());
     Assertions.assertEquals("x".repeat(512), fittingRows.findColumn("value").toAccessor().getObject(1));
 
-    final CursorFactoryRowsAndColumns overflowingRows = smallMaterializer(32);
+    final CursorFactoryRowsAndColumns manyRows = smallMaterializer(32, 512);
+    Assertions.assertEquals(32, manyRows.numRows());
+    final ColumnAccessor times = manyRows.findColumn("__time").toAccessor();
+    for (int i = 0; i < 32; i++) {
+      Assertions.assertEquals(i, times.getLong(i));
+    }
+    Assertions.assertEquals("x".repeat(512), manyRows.findColumn("value").toAccessor().getObject(31));
+
+    final CursorFactoryRowsAndColumns largeRow = smallMaterializer(1, 8_192);
     final ResourceLimitExceededException exception = Assertions.assertThrows(
         ResourceLimitExceededException.class,
-        overflowingRows::numRows
+        largeRow::numRows
     );
     Assertions.assertTrue(exception.getMessage().contains("4,096"));
   }
 
-  private static CursorFactoryRowsAndColumns smallMaterializer(final int numRows)
+  private static CursorFactoryRowsAndColumns smallMaterializer(final int numRows, final int valueLength)
   {
     final RowSignature signature = RowSignature.builder()
                                                .add("__time", ColumnType.LONG)
@@ -67,7 +76,7 @@ public class CursorFactoryRowsAndColumnsTest extends RowsAndColumnsTestBase
                                                .build();
     final Object[][] values = new Object[numRows][];
     for (int i = 0; i < numRows; i++) {
-      values[i] = new Object[]{(long) i, "x".repeat(512)};
+      values[i] = new Object[]{(long) i, "x".repeat(valueLength)};
     }
     try (final ColumnBasedFrameRowsAndColumns frame = ColumnBasedFrameRowsAndColumnsTest.buildFrame(
         MapOfColumnsRowsAndColumns.fromRowObjects(values, signature)

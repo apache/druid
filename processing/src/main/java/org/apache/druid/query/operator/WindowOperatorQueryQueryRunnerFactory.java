@@ -22,13 +22,13 @@ package org.apache.druid.query.operator;
 import com.google.common.base.Function;
 import com.google.inject.Inject;
 import org.apache.druid.error.DruidException;
-import org.apache.druid.java.util.common.Intervals;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
 import org.apache.druid.query.QueryProcessingPool;
 import org.apache.druid.query.QueryRunner;
 import org.apache.druid.query.QueryRunnerFactory;
 import org.apache.druid.query.QueryToolChest;
+import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.rowsandcols.LazilyDecoratedRowsAndColumns;
 import org.apache.druid.query.rowsandcols.RowsAndColumns;
 import org.apache.druid.query.rowsandcols.concrete.FrameRowsAndColumns;
@@ -60,12 +60,17 @@ public class WindowOperatorQueryQueryRunnerFactory implements QueryRunnerFactory
             throw DruidException.defensive("Can only handle a single interval, got [%s]", intervals);
           }
 
-          final Interval interval = intervals.get(0);
-          if (!Intervals.isEternity(interval)) {
-            op = new LimitTimeIntervalOperator(op, interval);
-          }
-
-          for (OperatorFactory leaf : ((WindowOperatorQuery) queryPlus.getQuery()).getLeafOperators()) {
+          final WindowOperatorQuery query = (WindowOperatorQuery) queryPlus.getQuery();
+          // Even a plan without a leaf ScanOperator can materialize a time range or a cursor-backed segment.
+          op = new LimitTimeIntervalOperator(
+              op,
+              intervals.getFirst(),
+              query.context().getOrDefault(QueryContextParameters.MAX_BYTES_MATERIALIZED_IN_WINDOW)
+          );
+          for (OperatorFactory leaf : ScanOperatorFactory.withMaxMaterializedBytes(
+              query.getLeafOperators(),
+              query.context()
+          )) {
             op = leaf.wrap(op);
           }
 
@@ -104,8 +109,12 @@ public class WindowOperatorQueryQueryRunnerFactory implements QueryRunnerFactory
                       @Override
                       public RowsAndColumns apply(@Nullable RowsAndColumns input)
                       {
-                        if (input instanceof LazilyDecoratedRowsAndColumns) {
-                          return input.as(FrameRowsAndColumns.class);
+                        if (input instanceof LazilyDecoratedRowsAndColumns lazy) {
+                          // Rows that don't fit in one frame stay one RowsAndColumns rather than one per frame.
+                          // Window operators, such as NaivePartitioningOperator, partition each RowsAndColumns on its
+                          // own, so a window over these rows would otherwise restart at each frame.
+                          final FrameRowsAndColumns frame = lazy.toFrameRowsAndColumns();
+                          return frame == null ? input : frame;
                         }
                         return input;
                       }

@@ -24,6 +24,7 @@ import com.google.common.base.Function;
 import com.google.common.base.Functions;
 import com.google.inject.Inject;
 import org.apache.druid.error.DruidException;
+import org.apache.druid.frame.Frame;
 import org.apache.druid.frame.allocation.MemoryAllocatorFactory;
 import org.apache.druid.java.util.common.guava.Sequence;
 import org.apache.druid.java.util.common.guava.Sequences;
@@ -69,7 +70,8 @@ public class WindowOperatorQueryQueryToolChest extends QueryToolChest<RowsAndCol
     return new RowsAndColumnsSerializingQueryRunner(
         (queryPlus, responseContext) -> {
           final WindowOperatorQuery query = (WindowOperatorQuery) queryPlus.getQuery();
-          final List<OperatorFactory> opFactories = query.getOperators();
+          final List<OperatorFactory> opFactories =
+              ScanOperatorFactory.withMaxMaterializedBytes(query.getOperators(), query.context());
           if (opFactories.isEmpty()) {
             return runner.run(queryPlus, responseContext);
           }
@@ -244,15 +246,15 @@ public class WindowOperatorQueryQueryToolChest extends QueryToolChest<RowsAndCol
     /**
      * Translates a sequence of RACs to a Sequence of Frames
      */
-    private static Sequence asFrames(final Sequence<RowsAndColumns> baseSequence)
+    private static Sequence<FrameSignaturePair> asFrames(final Sequence<RowsAndColumns> baseSequence)
     {
-      return baseSequence.map(
+      // Split batches only after window operators have processed the entire partition.
+      return baseSequence.flatMap(
           rac -> {
-            FrameMaker frameMaker = FrameMaker.fromRAC(rac);
-            return new FrameSignaturePair(
-                frameMaker.toColumnBasedFrame(),
-                frameMaker.computeSignature()
-            );
+            final FrameMaker frameMaker = FrameMaker.fromRAC(rac);
+            final Iterable<Frame> frames = frameMaker.toColumnBasedFrames();
+            final RowSignature signature = frameMaker.computeSignature();
+            return Sequences.simple(frames).map(frame -> new FrameSignaturePair(frame, signature));
           }
       );
     }

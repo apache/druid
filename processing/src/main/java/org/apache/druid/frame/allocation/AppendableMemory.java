@@ -270,13 +270,9 @@ public class AppendableMemory implements Closeable
    */
   public long size()
   {
-    long sz = 0;
-
-    for (int i = 0; i < limits.size(); i++) {
-      sz += limits.getInt(i);
-    }
-
-    return sz;
+    // Only the last block can change. Frame writers check their byte budget repeatedly as rows are appended.
+    final int last = currentBlockNumber();
+    return last == NO_BLOCK ? 0 : globalStartPositions.getLong(last) + limits.getInt(last);
   }
 
   /**
@@ -341,6 +337,7 @@ public class AppendableMemory implements Closeable
     if (lastBlockNumber != NO_BLOCK && limits.getInt(lastBlockNumber) == 0) {
       blockHolders.remove(lastBlockNumber).close();
       limits.removeInt(lastBlockNumber);
+      globalStartPositions.removeLong(lastBlockNumber);
     }
   }
 

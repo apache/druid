@@ -42,6 +42,7 @@ public class DefaultRowsAndColumnsDecorator implements RowsAndColumnsDecorator
   private VirtualColumns virtualColumns;
   private OffsetLimit offsetLimit;
   private List<ColumnWithDirection> ordering;
+  private long maxMaterializedBytes = Long.MAX_VALUE;
 
   public DefaultRowsAndColumnsDecorator(
       RowsAndColumns base
@@ -124,6 +125,13 @@ public class DefaultRowsAndColumnsDecorator implements RowsAndColumnsDecorator
   }
 
   @Override
+  public void setMaxMaterializedBytes(long maxMaterializedBytes)
+  {
+    // Decorations add up, so a later limit doesn't raise an earlier one.
+    this.maxMaterializedBytes = Math.min(this.maxMaterializedBytes, maxMaterializedBytes);
+  }
+
+  @Override
   public RowsAndColumns restrictColumns(List<String> columns)
   {
     return new LazilyDecoratedRowsAndColumns(
@@ -134,7 +142,8 @@ public class DefaultRowsAndColumnsDecorator implements RowsAndColumnsDecorator
         offsetLimit,
         ordering,
         columns == null ? null : new LinkedHashSet<>(columns),
-        null
+        null,
+        maxMaterializedBytes
     );
   }
 
