@@ -587,7 +587,7 @@ public class CalciteRulesManager
         List<RelOptLattice> lattices
     )
     {
-      final RelBuilder relBuilder = RelFactories.LOGICAL_BUILDER.create(rel.getCluster(), null);
+      final RelBuilder relBuilder = createTrimmerRelBuilder(rel);
       final RelNode decorrelatedRel = RelDecorrelator.decorrelateQuery(rel, relBuilder);
       RelNode ret = new DruidRelFieldTrimmer(null, relBuilder).trim(decorrelatedRel);
       return ret;
@@ -604,9 +604,22 @@ public class CalciteRulesManager
         List<RelOptMaterialization> materializations,
         List<RelOptLattice> lattices)
     {
-      final RelBuilder relBuilder = RelFactories.LOGICAL_BUILDER.create(rel.getCluster(), null);
+      final RelBuilder relBuilder = createTrimmerRelBuilder(rel);
       RelNode ret = new DruidRelFieldTrimmer(null, relBuilder).trim(rel);
       return ret;
     }
+  }
+
+  /**
+   * Creates the {@link RelBuilder} used to decorrelate and trim a plan.
+   *
+   * Limit simplification is disabled because it replaces a LIMIT 0 sort with an empty Values that loses the sort order.
+   * The planner still requires that order, so planning would fail for queries such as ORDER BY x DESC LIMIT 0.
+   * {@link PruneEmptyRules#SORT_FETCH_ZERO_INSTANCE} removes the sort later, and keeps its order.
+   */
+  private static RelBuilder createTrimmerRelBuilder(final RelNode rel)
+  {
+    return RelFactories.LOGICAL_BUILDER.create(rel.getCluster(), null)
+                                       .transform(config -> config.withSimplifyLimit(false));
   }
 }

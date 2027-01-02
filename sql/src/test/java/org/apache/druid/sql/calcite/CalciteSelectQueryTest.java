@@ -31,6 +31,7 @@ import org.apache.druid.query.InlineDataSource;
 import org.apache.druid.query.LookupDataSource;
 import org.apache.druid.query.Order;
 import org.apache.druid.query.QueryContext;
+import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.QueryDataSource;
 import org.apache.druid.query.RestrictedDataSource;
 import org.apache.druid.query.TableDataSource;
@@ -59,6 +60,8 @@ import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.Arrays;
 import java.util.HashMap;
@@ -985,6 +988,58 @@ public class CalciteSelectQueryTest extends BaseCalciteQueryTest
                   .intervals(querySegmentSpec(Filtration.eternity()))
                   .columns("dim2")
                   .columnTypes(ColumnType.STRING)
+                  .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                  .build()
+        ),
+        ImmutableList.of()
+    );
+  }
+
+  @ParameterizedTest
+  @EnumSource(QueryContexts.PlannerStrategy.class)
+  public void testLimitZeroOrderByDescending(final QueryContexts.PlannerStrategy plannerStrategy)
+  {
+    testLimitZero(
+        plannerStrategy,
+        "SELECT dim2 FROM druid.foo ORDER BY dim2 DESC LIMIT 0",
+        RowSignature.builder().add("dim2", ColumnType.STRING).build()
+    );
+  }
+
+  @ParameterizedTest
+  @EnumSource(QueryContexts.PlannerStrategy.class)
+  public void testLimitZeroOrderByColumnsInDifferentOrderThanSelected(
+      final QueryContexts.PlannerStrategy plannerStrategy
+  )
+  {
+    testLimitZero(
+        plannerStrategy,
+        "SELECT dim1, dim2 FROM druid.foo ORDER BY dim2, dim1 LIMIT 0",
+        RowSignature.builder().add("dim1", ColumnType.STRING).add("dim2", ColumnType.STRING).build()
+    );
+  }
+
+  /**
+   * Verifies that a LIMIT 0 query is planned as a scan over an empty inline datasource with the given signature.
+   */
+  private void testLimitZero(
+      final QueryContexts.PlannerStrategy plannerStrategy,
+      final String sql,
+      final RowSignature signature
+  )
+  {
+    testQuery(
+        sql,
+        QueryContext.builder()
+                    .putAll(QUERY_CONTEXT_DEFAULT)
+                    .put(QueryContextParameters.PLANNER_STRATEGY, plannerStrategy)
+                    .toMap(),
+        ImmutableList.of(
+            Druids.newScanQueryBuilder()
+                  .dataSource(InlineDataSource.fromIterable(ImmutableList.of(), signature))
+                  .intervals(querySegmentSpec(Filtration.eternity()))
+                  .columns(signature.getColumnNames())
+                  .columnTypes(signature.getColumnTypes())
                   .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
                   .build()
         ),
