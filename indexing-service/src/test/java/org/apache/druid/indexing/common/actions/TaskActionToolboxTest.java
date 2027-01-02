@@ -22,6 +22,9 @@ package org.apache.druid.indexing.common.actions;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.SettableFuture;
 import org.apache.druid.common.guava.FutureUtils;
+import org.apache.druid.error.DruidException;
+import org.apache.druid.error.InvalidInput;
+import org.apache.druid.error.NotFound;
 import org.apache.druid.indexing.common.task.NoopTask;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.overlord.DataSourceMetadata;
@@ -41,6 +44,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -204,6 +208,68 @@ public class TaskActionToolboxTest
         SegmentPublishResult.retryableFailure("Task is not ready to publish yet"),
         getResult(publishFuture)
     );
+  }
+
+  @Test
+  public void test_publishSegmentsWhenReady_proceedsImmediately_ifSupervisorNotFound()
+  {
+    final Task task = NoopTask.create();
+    final String supervisorId = "supervisor1";
+    final DataSourceMetadata startMetadata = new ObjectMetadata("abc");
+
+    when(supervisorManager.isTaskReadyToPublishSegments(supervisorId, task.getId(), startMetadata))
+        .thenThrow(NotFound.exception("Could not find supervisor[%s]", supervisorId));
+
+    final Set<DataSegment> segmentsToPublish = Set.of(DataSegment.builder(SegmentId.dummy("wiki")).build());
+    final ListenableFuture<SegmentPublishResult> okFuture = toolbox.publishSegmentsWhenReady(
+        task,
+        supervisorId,
+        startMetadata,
+        (_, _) -> SegmentPublishResult.ok(segmentsToPublish)
+    );
+
+    assertFalse(okFuture.isDone());
+    taskActionExec.finishAllPendingTasks();
+    assertTrue(okFuture.isDone());
+    assertEquals(segmentsToPublish, getResult(okFuture).getSegments());
+
+    final ListenableFuture<SegmentPublishResult> mismatchFuture = toolbox.publishSegmentsWhenReady(
+        task,
+        supervisorId,
+        startMetadata,
+        (_, _) -> SegmentPublishResult.retryableOffsetMismatchFailure("offset mismatch")
+    );
+
+    assertFalse(mismatchFuture.isDone());
+    taskActionExec.finishAllPendingTasks();
+    assertTrue(mismatchFuture.isDone());
+
+    final SegmentPublishResult mismatchResult = getResult(mismatchFuture);
+    assertFalse(mismatchResult.isSuccess());
+    assertTrue(mismatchResult.isRetryable());
+    assertEquals("offset mismatch", mismatchResult.getErrorMsg());
+  }
+
+  @Test
+  public void test_publishSegmentsWhenReady_rethrowsNonNotFoundDruidException()
+  {
+    final Task task = NoopTask.create();
+    final String supervisorId = "supervisor1";
+    final DataSourceMetadata startMetadata = new ObjectMetadata("abc");
+
+    when(supervisorManager.isTaskReadyToPublishSegments(supervisorId, task.getId(), startMetadata))
+        .thenThrow(InvalidInput.exception("invalid metadata"));
+
+    final DruidException exception = assertThrows(
+        DruidException.class,
+        () -> toolbox.publishSegmentsWhenReady(
+            task,
+            supervisorId,
+            startMetadata,
+            (_, _) -> SegmentPublishResult.ok(Set.of())
+        )
+    );
+    assertEquals(DruidException.Category.INVALID_INPUT, exception.getCategory());
   }
 
   private SegmentPublishResult getResult(ListenableFuture<SegmentPublishResult> publishFuture)
