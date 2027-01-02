@@ -137,7 +137,10 @@ public class PodTemplateTaskAdapterTest
         "datasource",
         0,
         0,
-        ImmutableMap.of("context", RandomStringUtils.randomAlphanumeric((int) DruidK8sConstants.MAX_ENV_VARIABLE_KBS * 20))
+        ImmutableMap.of(
+            "context",
+            RandomStringUtils.secure().nextAlphanumeric((int) DruidK8sConstants.MAX_ENV_VARIABLE_KBS * 20)
+        )
     );
 
     Job actual = adapter.fromTask(task);

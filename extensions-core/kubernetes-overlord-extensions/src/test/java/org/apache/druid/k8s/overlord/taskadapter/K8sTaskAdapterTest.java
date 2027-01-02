@@ -321,7 +321,10 @@ class K8sTaskAdapterTest
         "my ds",
         0,
         0,
-        ImmutableMap.of("context", RandomStringUtils.randomAlphanumeric((int) DruidK8sConstants.MAX_ENV_VARIABLE_KBS * 20))
+        ImmutableMap.of(
+            "context",
+            RandomStringUtils.secure().nextAlphanumeric((int) DruidK8sConstants.MAX_ENV_VARIABLE_KBS * 20)
+        )
     );
     Job job = adapter.fromTask(task);
     final Container mainContainer = job.getSpec().getTemplate().getSpec().getContainers().get(0);

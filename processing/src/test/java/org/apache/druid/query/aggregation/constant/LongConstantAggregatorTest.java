@@ -32,7 +32,7 @@ public class LongConstantAggregatorTest
   @BeforeEach
   public void setup()
   {
-    randomVal = RandomUtils.nextLong();
+    randomVal = RandomUtils.secure().randomLong();
     aggregator = new LongConstantAggregator(randomVal);
   }
 

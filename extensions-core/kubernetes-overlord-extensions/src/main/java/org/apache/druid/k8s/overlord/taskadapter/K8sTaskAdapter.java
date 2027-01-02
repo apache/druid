@@ -43,6 +43,7 @@ import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InternalServerError;
 import org.apache.druid.indexing.common.config.TaskConfig;
@@ -251,7 +252,7 @@ public abstract class K8sTaskAdapter implements TaskAdapter
     Long result = null;
     Optional<String> lastHeapValue = commands.stream().filter(x -> x.startsWith(qualifier)).reduce((x, y) -> y);
     if (lastHeapValue.isPresent()) {
-      result = HumanReadableBytes.parse(StringUtils.removeStart(lastHeapValue.get(), qualifier));
+      result = HumanReadableBytes.parse(Strings.CS.removeStart(lastHeapValue.get(), qualifier));
     }
     return Optional.ofNullable(result);
   }

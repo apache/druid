@@ -216,7 +216,7 @@ public class RecordSupplierInputSourceTest extends InitializedNullHandlingTest
                 final List<String> columns = new ArrayList<>(NUM_COLS);
                 columns.add(TIMESTAMP_STRING); // timestamp
                 for (int k = 0; k < NUM_COLS - 1; k++) {
-                  columns.add(RandomStringUtils.random(STR_LEN, true, false));
+                  columns.add(RandomStringUtils.secure().next(STR_LEN, true, false));
                 }
                 return new ByteEntity(StringUtils.toUtf8(String.join(",", columns)));
               })
