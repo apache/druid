@@ -35,64 +35,16 @@ import java.util.Objects;
 public class PlannerConfig
 {
   /**
-   * @deprecated Use {@link QueryContextParameters#USE_APPROXIMATE_COUNT_DISTINCT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_KEY_USE_APPROXIMATE_COUNT_DISTINCT = "useApproximateCountDistinct";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_GROUPING_SET_FOR_EXACT_DISTINCT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_KEY_USE_GROUPING_SET_FOR_EXACT_DISTINCT = "useGroupingSetForExactDistinct";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_APPROXIMATE_TOP_N} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_KEY_USE_APPROXIMATE_TOPN = "useApproximateTopN";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_LEXICOGRAPHIC_TOP_N} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_KEY_USE_LEXICOGRAPHIC_TOPN = "useLexicographicTopN";
-
-  /**
    * @deprecated Use {@link QueryContextParameters#COMPUTE_INNER_JOIN_COST_AS_FILTER} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_COMPUTE_INNER_JOIN_COST_AS_FILTER = "computeInnerJoinCostAsFilter";
 
   /**
-   * @deprecated Use {@link QueryContextParameters#FORCE_EXPRESSION_VIRTUAL_COLUMNS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_KEY_FORCE_EXPRESSION_VIRTUAL_COLUMNS = "forceExpressionVirtualColumns";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#REQUIRE_TIME_CONDITION} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_REQUIRE_TIME_CONDITION = "requireTimeCondition";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#USE_NATIVE_QUERY_EXPLAIN} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_KEY_USE_NATIVE_QUERY_EXPLAIN = "useNativeQueryExplain";
-
-  /**
    * @deprecated Use {@link QueryContextParameters#MAX_NUMERIC_IN_FILTERS} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_MAX_NUMERIC_IN_FILTERS = "maxNumericInFilters";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#MAX_PLANNING_TIME_MS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_KEY_MAX_PLANNING_TIME_MS = "maxPlanningTimeMs";
 
   public static final int NUM_FILTER_NOT_USED = -1;
   /**

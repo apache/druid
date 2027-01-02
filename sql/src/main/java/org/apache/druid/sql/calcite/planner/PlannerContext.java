@@ -95,28 +95,10 @@ import java.util.function.Supplier;
 public class PlannerContext
 {
   /**
-   * @deprecated Use {@link QueryContextParameters#SQL_CURRENT_TIMESTAMP} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_CURRENT_TIMESTAMP = "sqlCurrentTimestamp";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_TIME_ZONE} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_TIME_ZONE = "sqlTimeZone";
-
-  /**
    * @deprecated Use {@link QueryContextParameters#SQL_JOIN_ALGORITHM} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String CTX_SQL_JOIN_ALGORITHM = "sqlJoinAlgorithm";
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_OUTER_LIMIT} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_OUTER_LIMIT = "sqlOuterLimit";
 
   /**
    * @deprecated Use {@link QueryContextParameters#ENABLE_RAC_OVER_WIRE} instead.
@@ -135,18 +117,6 @@ public class PlannerContext
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_SQL_USE_BOUNDS_AND_SELECTORS = false;
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_USE_EXTRACTION_FNS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_USE_EXTRACTION_FNS = "sqlUseExtractionFns";
-
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_USE_EXTRACTION_FNS} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_SQL_USE_EXTRACTION_FNS = false;
 
   /**
    * @deprecated Use {@link QueryContextParameters#SQL_PULL_UP_LOOKUP} instead.
@@ -171,18 +141,6 @@ public class PlannerContext
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_SQL_REVERSE_LOOKUP = true;
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#SQL_USE_GRANULARITY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_SQL_USE_GRANULARITY = "sqlUseGranularity";
-
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#SQL_USE_GRANULARITY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_SQL_USE_GRANULARITY = true;
 
   /**
    * Returns the join algorithm specified in a query context.

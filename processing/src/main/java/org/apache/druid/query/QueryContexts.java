@@ -208,11 +208,6 @@ public class QueryContexts
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final String MIN_TOP_N_THRESHOLD = "minTopNThreshold";
   /**
-   * @deprecated Use {@link QueryContextParameters#CATALOG_VALIDATION_ENABLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CATALOG_VALIDATION_ENABLED = "catalogValidationEnabled";
-  /**
    * @deprecated Use {@link QueryContextParameters#ENGINE} instead.
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
@@ -276,22 +271,6 @@ public class QueryContexts
   public static final String CTX_EXECUTION_MODE = "executionMode";
 
   /**
-   * @deprecated Use {@link QueryContextParameters#PLANNER_STRATEGY} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_NATIVE_QUERY_SQL_PLANNING_MODE = "plannerStrategy";
-  /**
-   * @deprecated Use {@link PlannerStrategy#COUPLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String NATIVE_QUERY_SQL_PLANNING_MODE_COUPLED = "COUPLED";
-  /**
-   * @deprecated Use {@link PlannerStrategy#DECOUPLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String NATIVE_QUERY_SQL_PLANNING_MODE_DECOUPLED = "DECOUPLED";
-
-  /**
    * @deprecated Use {@link QueryContextParameters#REALTIME_SEGMENTS_MODE} instead.
    */
   @Deprecated(since = "38.0.0", forRemoval = true)
@@ -312,17 +291,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final RealtimeSegmentsMode DEFAULT_REALTIME_SEGMENTS_MODE = RealtimeSegmentsMode.INCLUDE;
-
-  /**
-   * @deprecated Use {@link QueryContextParameters#PREPLANNED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final String CTX_PREPLANNED = "prePlanned";
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#PREPLANNED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_PREPLANNED = true;
 
   // Defaults
   /**
@@ -412,11 +380,6 @@ public class QueryContexts
    */
   @Deprecated(since = "39.0.0", forRemoval = true)
   public static final boolean DEFAULT_ENABLE_TIME_BOUNDARY_PLANNING = false;
-  /**
-   * @deprecated Use the declared default of {@link QueryContextParameters#CATALOG_VALIDATION_ENABLED} instead.
-   */
-  @Deprecated(since = "39.0.0", forRemoval = true)
-  public static final boolean DEFAULT_CATALOG_VALIDATION_ENABLED = true;
   /**
    * @deprecated The default of {@link QueryContextParameters#USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY} is the value of the
    * {@code druid.server.http.useNestedForUnknownTypeInSubquery} runtime property.
