@@ -44,15 +44,20 @@ import java.util.Set;
 
 /**
  * {@link BaseTableProjectionSpec} for a rollup table: the plain {@link TableProjectionSpec} shape plus
- * {@link #aggregators}. The declared {@link #groupingColumns} are the grouping columns, rows with identical grouping values
- * (after query-granularity flooring of {@code __time}) are aggregated into one at ingest time, with each aggregator
- * producing a metric column after the grouping columns. As in the plain layout, the time position is an explicit
- * positional entry in {@link #groupingColumns} named {@code __time}, declared column order is the segment storage and sort
- * order, and query granularity rides as the {@link Granularities#GRANULARITY_VIRTUAL_COLUMN_NAME} carrier virtual
- * column (the only virtual column accepted).
+ * {@link #aggregators}. The declared {@link #groupingColumns} are the grouping columns, rows with identical grouping
+ * values (after query-granularity flooring of {@code __time}) are aggregated into one at ingest time, with each
+ * aggregator producing a metric column after the grouping columns. As in the plain layout, the time position is an
+ * explicit positional entry in {@link #groupingColumns} named {@code __time}, and declared column order is the segment
+ * storage and sort order.
  * <p>
  * Operator-facing counterpart of the segment metadata-side
  * {@link org.apache.druid.segment.projections.RollupTableProjectionSchema}.
+ * <p>
+ * {@link #getVirtualColumns()} holds carriers only, which say how rows group rather than adding a stored column:
+ * {@link Granularities#GRANULARITY_VIRTUAL_COLUMN_NAME} supplies the granularity that floors the stored {@code __time}
+ * column, and a {@link #MULTI_VALUE_VIRTUAL_COLUMN_PREFIX} carrier names a grouping column whose values group as one
+ * set rather than one at a time. Nothing else is accepted: the segment-generation path this spec lowers into does not
+ * materialize virtual columns, so computed columns belong in a {@code transformSpec} instead.
  * <p>
  * Aggregators may be empty: a rollup table without metrics collapses rows with identical grouping values, mirroring
  * the legacy {@code rollup=true} granularity spec without a {@code metricsSpec}.
@@ -82,8 +87,12 @@ public final class RollupTableProjectionSpec implements RollupBaseTableProjectio
   {
     BaseTableProjectionSpec.validateDeclaredColumns(groupingColumns, "groupingColumns", TYPE_NAME);
     this.virtualColumns = virtualColumns == null ? VirtualColumns.EMPTY : virtualColumns;
-    BaseTableProjectionSpec.validateGranularityOnlyVirtualColumns(this.virtualColumns, TYPE_NAME);
-    this.groupingColumns = Collections.unmodifiableList(new ArrayList<>(groupingColumns));
+    this.groupingColumns = List.copyOf(groupingColumns);
+    RollupBaseTableProjectionSpec.validateGroupingCarrierVirtualColumns(
+        this.virtualColumns,
+        this.groupingColumns,
+        TYPE_NAME
+    );
     this.aggregators = aggregators == null ? new AggregatorFactory[0] : aggregators;
     validateAggregators(this.groupingColumns, this.aggregators);
     this.dimensionsSpec = DimensionsSpec.builder()
@@ -305,6 +314,14 @@ public final class RollupTableProjectionSpec implements RollupBaseTableProjectio
         throw InvalidInput.exception(
             "aggregator cannot be named [%s]; it is the query-granularity virtual column, not a metric column",
             Granularities.GRANULARITY_VIRTUAL_COLUMN_NAME
+        );
+      }
+      if (aggregator.getName().startsWith(MULTI_VALUE_VIRTUAL_COLUMN_PREFIX)) {
+        throw InvalidInput.exception(
+            "aggregator cannot be named [%s]; the [%s] prefix is reserved for the virtual columns that declare a"
+            + " column to be multi-valued",
+            aggregator.getName(),
+            MULTI_VALUE_VIRTUAL_COLUMN_PREFIX
         );
       }
       if (!names.add(aggregator.getName())) {

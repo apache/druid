@@ -34,6 +34,7 @@ import org.apache.druid.catalog.model.RollupTableBaseTableMetadata;
 import org.apache.druid.catalog.model.TableBaseTableMetadata;
 import org.apache.druid.data.input.impl.AggregateProjectionSpec;
 import org.apache.druid.data.input.impl.DimensionSchema;
+import org.apache.druid.data.input.impl.RollupBaseTableProjectionSpec;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.error.InvalidSqlInput;
 import org.apache.druid.java.util.common.Intervals;
@@ -45,6 +46,7 @@ import org.apache.druid.query.Query;
 import org.apache.druid.query.QueryContext;
 import org.apache.druid.query.TableDataSource;
 import org.apache.druid.query.aggregation.AggregatorFactory;
+import org.apache.druid.query.aggregation.PostAggregator;
 import org.apache.druid.query.context.QueryContextParameters;
 import org.apache.druid.query.dimension.DefaultDimensionSpec;
 import org.apache.druid.query.dimension.DimensionSpec;
@@ -59,6 +61,7 @@ import org.apache.druid.segment.VirtualColumns;
 import org.apache.druid.segment.column.ColumnHolder;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
+import org.apache.druid.segment.virtual.ExpressionVirtualColumn;
 import org.apache.druid.server.security.AuthorizationResult;
 import org.apache.druid.server.security.NoopEscalator;
 import org.apache.druid.sql.calcite.rel.DruidQuery;
@@ -94,6 +97,22 @@ public class ProjectionSpecTranslator
    * The reserved projection name that describes the table's own physical layout.
    */
   public static final String BASE_PROJECTION_NAME = "__base";
+
+  /**
+   * Reported for a body that computes over its aggregates. Only the aggregators themselves are storable, and the
+   * combining form of an expression over them does not exist.
+   */
+  private static final String COMPUTED_OVER_AGGREGATES =
+      "its body computes an expression over aggregates, which a projection cannot store. Store the aggregates"
+      + " themselves instead, for example SUM(x) and COUNT(x) rather than AVG(x)";
+
+  /**
+   * Reported for a body that computes over its grouping. What is stored is the grouping column itself, so a value
+   * derived from it has nowhere to go.
+   */
+  private static final String COMPUTED_OVER_GROUPING =
+      "its body computes an expression over the grouping, which a projection cannot store. Store the grouping columns"
+      + " themselves instead, for example MV_TO_ARRAY(x) AS x rather than ARRAY_TO_MV(MV_TO_ARRAY(x)) AS x";
 
   /**
    * Overrides applied on top of the statement's own context, so that planning is deterministic in the shapes the lift
@@ -308,6 +327,23 @@ public class ProjectionSpecTranslator
   }
 
   /**
+   * Whether {@code virtualColumn} is {@code MV_TO_ARRAY(declared)}, which groups a column's values as one set
+   * instead of one at a time and so declares the column to hold more than one value per row. The column is still
+   * stored as the table declares it; this says only how rows are grouped onto it, which is why it becomes a carrier
+   * on the spec rather than a computed column.
+   */
+  private static boolean declaresMultiValued(VirtualColumn virtualColumn, String declared)
+  {
+    if (!(virtualColumn instanceof ExpressionVirtualColumn)) {
+      return false;
+    }
+    return RollupBaseTableProjectionSpec.toMultiValueVirtualColumn(declared)
+                                        .getParsedExpression()
+                                        .get()
+                                        .equals(((ExpressionVirtualColumn) virtualColumn).getParsedExpression().get());
+  }
+
+  /**
    * Lift a GROUP BY body into the rollup layout's metadata. The body plans like an aggregate projection body, and its
    * outputs must name every declared column in declared order: an output backed by a grouping dimension must reference
    * the declared column itself (or {@code TIME_FLOOR(__time, <period>) AS __time}, which becomes the query
@@ -324,6 +360,7 @@ public class ProjectionSpecTranslator
     if (planned.virtualColumnsAndFilter.filter(BASE_PROJECTION_NAME) != null) {
       throw invalid(BASE_PROJECTION_NAME, "its body filters. The base table stores every ingested row");
     }
+    rejectComputedColumns(BASE_PROJECTION_NAME, druidQuery, planned);
 
     final List<String> outputNames = druidQuery.getOutputRowType().getFieldNames();
     if (outputNames.size() != columns.size()) {
@@ -399,12 +436,17 @@ public class ProjectionSpecTranslator
           );
         }
         carrier.add(Granularities.toVirtualColumn(granularity, Granularities.GRANULARITY_VIRTUAL_COLUMN_NAME));
+      } else if (virtualColumn != null && declaresMultiValued(virtualColumn, declared)) {
+        carrier.add(RollupBaseTableProjectionSpec.toMultiValueVirtualColumn(declared));
       } else if (virtualColumn != null) {
         throw invalid(
             BASE_PROJECTION_NAME,
             StringUtils.format(
                 "its column [%s] is computed by an expression. Computed columns are not supported; compute the column"
-                + " at ingestion time instead",
+                + " at ingestion time instead, or write MV_TO_ARRAY(%s) to declare that [%s] holds more than one"
+                + " value per row",
+                declared,
+                declared,
                 declared
             )
         );
@@ -617,6 +659,7 @@ public class ProjectionSpecTranslator
   )
   {
     final PlannedAggregation planned = plannedAggregation(projectionName, tableName, druidQuery);
+    rejectComputedColumns(projectionName, druidQuery, planned);
     return AggregateProjectionSpec
         .builder(projectionName)
         .virtualColumns(planned.virtualColumnsAndFilter.virtualColumns)
@@ -667,13 +710,6 @@ public class ProjectionSpecTranslator
     if (grouping == null) {
       throw invalid(projectionName, "its body does not aggregate. Add a GROUP BY clause, or use SELECT DISTINCT");
     }
-    if (!grouping.getPostAggregators().isEmpty()) {
-      throw invalid(
-          projectionName,
-          "its body computes an expression over aggregates, which a projection cannot store. Store the aggregates"
-          + " themselves instead, for example SUM(x) and COUNT(x) rather than AVG(x)"
-      );
-    }
     if (grouping.getHavingFilter() != null) {
       throw invalid(projectionName, "its body has a HAVING clause, which a projection cannot store");
     }
@@ -716,6 +752,51 @@ public class ProjectionSpecTranslator
           "its body did not plan to an aggregation. Add a GROUP BY clause, or use SELECT DISTINCT"
       );
     }
+  }
+
+  /**
+   * Reject a body that plans to post-aggregations, which compute a column no layout can store
+   */
+  private static void rejectComputedColumns(
+      final String projectionName,
+      final DruidQuery druidQuery,
+      final PlannedAggregation planned
+  )
+  {
+    final List<PostAggregator> postAggregators = druidQuery.getGrouping().getPostAggregators();
+    if (postAggregators.isEmpty()) {
+      return;
+    }
+    throw invalid(
+        projectionName,
+        computedOnlyFromGrouping(postAggregators, planned.dimensions)
+        ? COMPUTED_OVER_GROUPING
+        : COMPUTED_OVER_AGGREGATES
+    );
+  }
+
+  /**
+   * Whether the post-aggregations read the grouping and nothing else.
+   */
+  private static boolean computedOnlyFromGrouping(
+      final List<PostAggregator> postAggregators,
+      final List<DimensionSpec> dimensions
+  )
+  {
+    final Set<String> grouped = new HashSet<>();
+    for (DimensionSpec dimension : dimensions) {
+      grouped.add(dimension.getOutputName());
+    }
+    boolean readsGrouping = false;
+    for (PostAggregator postAggregator : postAggregators) {
+      for (String field : postAggregator.getDependentFields()) {
+        if (!grouped.contains(field)) {
+          return false;
+        }
+        readsGrouping = true;
+      }
+    }
+    return readsGrouping;
   }
 
   private static List<DimensionSchema> groupingColumns(
