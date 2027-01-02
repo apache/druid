@@ -43,6 +43,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -53,11 +54,13 @@ public class ResourcePoolTest
 {
   private static final long NEVER_EXPIRES = TimeUnit.MINUTES.toMillis(5);
   private static final long EXPIRES_QUICKLY = 100;
+  private static final long ABANDONED_AFTER = NEVER_EXPIRES * ResourcePoolConfig.ABANDONED_KEY_TIMEOUT_MULTIPLIER;
 
   @RegisterExtension
   public final LoggerCaptureExtension logger = new LoggerCaptureExtension(ResourcePool.class);
 
   private TestResourceFactory factory;
+  private final AtomicLong clock = new AtomicLong();
 
   @BeforeEach
   public void setUp()
@@ -510,6 +513,232 @@ public class ResourcePoolTest
     Assertions.assertEquals(3, factory.opened().size(), "the expired resource is replaced one for one");
   }
 
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testKeyIsDroppedOnlyOnceAbandoned(ResourcePool.Implementation implementation)
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 2, true);
+    pool.take("billy").returnResource();
+
+    clock.addAndGet(ABANDONED_AFTER - 1);
+    pool.take("other").returnResource();
+    Assertions.assertEquals(List.of(), factory.closed());
+
+    clock.addAndGet(NEVER_EXPIRES);
+    pool.take("other").returnResource();
+    Assertions.assertEquals(Set.of("billy#0", "billy#1"), Set.copyOf(factory.closed()));
+    Assertions.assertEquals(Set.of("other"), pool.drainStats().keySet());
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testAbandonedKeyStartsAfreshOnItsNextTake(ResourcePool.Implementation implementation)
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 2, true);
+    pool.take("billy").returnResource();
+
+    clock.addAndGet(ABANDONED_AFTER);
+    final ResourceContainer<String> billy = pool.take("billy");
+
+    Assertions.assertEquals("billy#2", billy.get());
+    Assertions.assertEquals(List.of("billy#0", "billy#1", "billy#2", "billy#3"), factory.opened());
+    billy.returnResource();
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testKeyWithAResourceOnLoanIsNeverDropped(ResourcePool.Implementation implementation)
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 1, false);
+    final ResourceContainer<String> billy = pool.take("billy");
+
+    clock.addAndGet(ABANDONED_AFTER * 3);
+    pool.take("other").returnResource();
+    billy.returnResource();
+
+    Assertions.assertEquals(List.of(), factory.closed());
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testKeyWithAResourceBeingCreatedIsNeverDropped(ResourcePool.Implementation implementation)
+      throws Exception
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 1, false);
+    final GenerateBlock block = factory.blockGenerate("billy");
+    final BackgroundTake billy = BackgroundTake.start(pool, "billy");
+    block.awaitGenerating();
+
+    clock.addAndGet(ABANDONED_AFTER * 3);
+    // On its own thread: the retaining pool creates under the key's lock, which the sweep waits for.
+    final BackgroundTake sweeper = BackgroundTake.start(pool, "other");
+    sweeper.isBlocked();
+    block.proceed();
+
+    Assertions.assertEquals("billy#0", billy.awaitResource());
+    Assertions.assertEquals("other#0", sweeper.awaitResource());
+    billy.release();
+    sweeper.release();
+    Assertions.assertEquals(List.of(), factory.closed());
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testAbandonedKeyIsReportedOneLastTime(ResourcePool.Implementation implementation)
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 2, true);
+    pool.take("billy").returnResource();
+    clock.addAndGet(ABANDONED_AFTER / 2);
+    pool.drainStats();
+
+    clock.addAndGet(ABANDONED_AFTER / 2);
+    pool.take("other").returnResource();
+
+    Assertions.assertEquals(new ResourcePool.Stats(0, 2, 0, 0, 0, 0, 0, 0), pool.drainStats().get("billy"));
+    Assertions.assertEquals(Set.of("other"), pool.drainStats().keySet());
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testAbandonedKeyStatsAreNotKeptOnceDrainingStops(ResourcePool.Implementation implementation)
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 2, true);
+    pool.drainStats();
+    pool.take("billy").returnResource();
+
+    clock.addAndGet(ABANDONED_AFTER);
+    pool.take("other").returnResource();
+
+    Assertions.assertEquals(Set.of("other"), pool.drainStats().keySet());
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testKeptAbandonedKeyStatsExpireIfNotDrained(ResourcePool.Implementation implementation)
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 2, true);
+    pool.take("billy").returnResource();
+    clock.addAndGet(ABANDONED_AFTER / 2);
+    pool.drainStats();
+    clock.addAndGet(ABANDONED_AFTER / 2);
+    pool.take("other").returnResource();
+
+    clock.addAndGet(ABANDONED_AFTER);
+    pool.take("other").returnResource();
+
+    Assertions.assertEquals(Set.of("other"), pool.drainStats().keySet());
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testCloseWaitsForAKeyBeingCreated(ResourcePool.Implementation implementation) throws Exception
+  {
+    final ResourcePool<String, String> pool = createPool(implementation, 1, NEVER_EXPIRES, true);
+    final GenerateBlock block = factory.blockGenerate("billy");
+    final BackgroundTake billy = BackgroundTake.start(pool, "billy");
+    block.awaitGenerating();
+
+    final Thread closer = new Thread(pool::close, "closer");
+    closer.start();
+    closer.join(200);
+    Assertions.assertTrue(closer.isAlive(), "close() waits for the key being created");
+
+    block.proceed();
+    billy.awaitResource();
+    billy.release();
+    closer.join(TimeUnit.SECONDS.toMillis(5));
+    Assertions.assertFalse(closer.isAlive());
+    Assertions.assertEquals(Set.copyOf(factory.opened()), Set.copyOf(factory.closed()));
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testTakesRacingTheDropOfTheirKeyStayWithinMaxPerKey(ResourcePool.Implementation implementation)
+      throws Exception
+  {
+    // Each clock read is a whole abandonment timeout later, so every take tries to drop every idle key.
+    final ResourcePool<String, String> pool = new ResourcePool<>(
+        factory,
+        new ResourcePoolConfig(2, NEVER_EXPIRES, implementation),
+        true,
+        () -> clock.addAndGet(ABANDONED_AFTER)
+    );
+    final ExecutorService exec = Execs.multiThreaded(4, "abandon-race-%d");
+    try {
+      final List<Future<?>> futures = new ArrayList<>();
+      for (int t = 0; t < 4; t++) {
+        futures.add(exec.submit(() -> {
+          for (int i = 0; i < 2_000; i++) {
+            final ResourceContainer<String> container = pool.take("billy");
+            Assertions.assertNotNull(container.get());
+            container.returnResource();
+          }
+          return null;
+        }));
+      }
+      for (Future<?> future : futures) {
+        future.get(1, TimeUnit.MINUTES);
+      }
+    }
+    finally {
+      exec.shutdownNow();
+      pool.close();
+    }
+
+    Assertions.assertTrue(factory.closed().size() > 2, "keys were dropped while in use");
+    Assertions.assertEquals(2, factory.maxOpenAtOnce("billy"));
+    Assertions.assertEquals(factory.opened().size(), factory.closed().size());
+    Assertions.assertEquals(Set.copyOf(factory.opened()), Set.copyOf(factory.closed()));
+  }
+
+  @ParameterizedTest
+  @EnumSource(ResourcePool.Implementation.class)
+  public void testFailingCloseDoesNotStrandOtherAbandonedResources(ResourcePool.Implementation implementation)
+  {
+    final ResourcePool<String, String> pool = createPoolOnFakeClock(implementation, 2, true);
+    pool.take("billy").returnResource();
+    pool.take("carl").returnResource();
+    factory.failClose("billy#0", new ISE("close blew up"));
+    factory.failClose("carl#1", new ISE("close blew up"));
+
+    clock.addAndGet(ABANDONED_AFTER);
+    pool.take("other").returnResource();
+
+    Assertions.assertEquals(Set.of("billy#0", "billy#1", "carl#0", "carl#1"), Set.copyOf(factory.closed()));
+    Assertions.assertEquals(Set.of("other"), pool.drainStats().keySet());
+  }
+
+  @Test
+  public void testNoKeyIsAbandonedWithoutAnUnusedConnectionTimeout()
+  {
+    final ResourcePool<String, String> pool = new ResourcePool<>(
+        factory,
+        new ResourcePoolConfig(2, 0, ResourcePool.Implementation.ADAPTIVE),
+        false,
+        clock::get
+    );
+    pool.take("billy").returnResource();
+
+    clock.addAndGet(TimeUnit.DAYS.toMillis(365));
+    pool.take("other").returnResource();
+
+    Assertions.assertEquals(Set.of("billy", "other"), pool.drainStats().keySet());
+  }
+
+  private ResourcePool<String, String> createPoolOnFakeClock(
+      ResourcePool.Implementation implementation,
+      int maxPerKey,
+      boolean eagerInitialization
+  )
+  {
+    return new ResourcePool<>(
+        factory,
+        new ResourcePoolConfig(maxPerKey, NEVER_EXPIRES, implementation),
+        eagerInitialization,
+        clock::get
+    );
+  }
+
   private ResourcePool<String, String> createPool(
       ResourcePool.Implementation implementation,
       int maxPerKey,
@@ -535,6 +764,33 @@ public class ResourcePoolTest
   /**
    * A take() running on its own thread, so a test can watch it block and decide when it gives its resource back.
    */
+  private static class GenerateBlock
+  {
+    private final CountDownLatch generating = new CountDownLatch(1);
+    private final CountDownLatch proceed = new CountDownLatch(1);
+
+    void awaitGenerating() throws InterruptedException
+    {
+      Assertions.assertTrue(generating.await(5, TimeUnit.SECONDS));
+    }
+
+    void proceed()
+    {
+      proceed.countDown();
+    }
+
+    private void block()
+    {
+      generating.countDown();
+      try {
+        Assertions.assertTrue(proceed.await(5, TimeUnit.SECONDS));
+      }
+      catch (InterruptedException e) {
+        throw new RuntimeException(e);
+      }
+    }
+  }
+
   private static class BackgroundTake
   {
     private final CountDownLatch taken = new CountDownLatch(1);
@@ -615,6 +871,10 @@ public class ResourcePoolTest
     private final ConcurrentMap<String, RuntimeException> closeFaults = new ConcurrentHashMap<>();
     private final AtomicInteger generatesBeforeFault = new AtomicInteger();
 
+    private final ConcurrentMap<String, AtomicInteger> openNow = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, AtomicInteger> openAtMost = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, GenerateBlock> generateBlocks = new ConcurrentHashMap<>();
+
     private volatile RuntimeException generateFault;
     private volatile boolean generateNull;
 
@@ -627,8 +887,14 @@ public class ResourcePoolTest
       if (generateNull) {
         return null;
       }
+      final GenerateBlock block = generateBlocks.remove(key);
+      if (block != null) {
+        block.block();
+      }
       final String resource = key + "#" + sequences.computeIfAbsent(key, k -> new AtomicInteger()).getAndIncrement();
       opened.add(resource);
+      final int open = openNow.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
+      openAtMost.computeIfAbsent(key, k -> new AtomicInteger()).accumulateAndGet(open, Math::max);
       return resource;
     }
 
@@ -645,6 +911,7 @@ public class ResourcePoolTest
     @Override
     public void close(String resource)
     {
+      openNow.get(resource.substring(0, resource.lastIndexOf('#'))).decrementAndGet();
       closed.add(resource);
       final RuntimeException fault = closeFaults.get(resource);
       if (fault != null) {
@@ -666,6 +933,19 @@ public class ResourcePoolTest
     List<String> closed()
     {
       return List.copyOf(closed);
+    }
+
+    int maxOpenAtOnce(String key)
+    {
+      final AtomicInteger max = openAtMost.get(key);
+      return max == null ? 0 : max.get();
+    }
+
+    GenerateBlock blockGenerate(String key)
+    {
+      final GenerateBlock block = new GenerateBlock();
+      generateBlocks.put(key, block);
+      return block;
     }
 
     boolean isClosed(String resource)

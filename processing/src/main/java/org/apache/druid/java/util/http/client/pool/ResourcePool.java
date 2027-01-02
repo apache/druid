@@ -21,6 +21,7 @@ package org.apache.druid.java.util.http.client.pool;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Throwables;
 import com.google.common.cache.CacheBuilder;
@@ -40,6 +41,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutionException;
@@ -47,6 +49,8 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.LongSupplier;
 
 /**
  * Lends out at most {@link ResourcePoolConfig#getMaxPerKey()} resources per key, blocking further takers until one
@@ -56,26 +60,50 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link ResourceFactory#isGood} rejects it. With eagerInitialization a key starts out full, otherwise empty.
  *
  * {@link ResourcePoolConfig#getPoolImplementation()} selects which {@link Implementation} does the pooling.
+ *
+ * A key left unused for {@link ResourcePoolConfig#getAbandonedKeyTimeoutMillis()} is closed and dropped.
  */
 public class ResourcePool<K, V> implements Closeable
 {
   private static final Logger log = new Logger(ResourcePool.class);
   private final LoadingCache<K, PooledResources<V>> pool;
   private final AtomicBoolean closed = new AtomicBoolean(false);
+  private final ReentrantReadWriteLock cacheLock = new ReentrantReadWriteLock();
+  private final LongSupplier clock;
+  private final long abandonedKeyTimeoutMillis;
+  private final long abandonedKeySweepIntervalMillis;
+  private final AtomicLong nextAbandonedKeySweepMillis;
+  private final ConcurrentMap<K, Stats> abandonedKeyStats = new ConcurrentHashMap<>();
+  private volatile long keepAbandonedKeyStatsUntilMillis = Long.MIN_VALUE;
 
   public ResourcePool(final ResourceFactory<K, V> factory, final ResourcePoolConfig config,
                       final boolean eagerInitialization)
   {
+    this(factory, config, eagerInitialization, System::currentTimeMillis);
+  }
+
+  @VisibleForTesting
+  ResourcePool(
+      final ResourceFactory<K, V> factory,
+      final ResourcePoolConfig config,
+      final boolean eagerInitialization,
+      final LongSupplier clock
+  )
+  {
+    this.clock = clock;
     this.pool = CacheBuilder.newBuilder().build(
         new CacheLoader<>()
         {
           @Override
           public PooledResources<V> load(K input)
           {
-            return config.getPoolImplementation().create(config, input, factory, eagerInitialization);
+            return config.getPoolImplementation().create(config, input, factory, eagerInitialization, clock);
           }
         }
     );
+    this.abandonedKeyTimeoutMillis = config.getAbandonedKeyTimeoutMillis();
+    this.abandonedKeySweepIntervalMillis = config.getUnusedConnectionTimeoutMillis();
+    this.nextAbandonedKeySweepMillis = new AtomicLong(clock.getAsLong() + abandonedKeySweepIntervalMillis);
   }
 
   /**
@@ -84,11 +112,43 @@ public class ResourcePool<K, V> implements Closeable
    */
   public Map<K, Stats> drainStats()
   {
+    final long now = clock.getAsLong();
+    keepAbandonedKeyStatsUntilMillis = now > Long.MAX_VALUE - abandonedKeyTimeoutMillis
+                                       ? Long.MAX_VALUE
+                                       : now + abandonedKeyTimeoutMillis;
     final Map<K, Stats> stats = new HashMap<>();
+    for (K key : abandonedKeyStats.keySet()) {
+      final Stats abandoned = abandonedKeyStats.remove(key);
+      if (abandoned != null) {
+        stats.merge(key, abandoned, Stats::plus);
+      }
+    }
     for (Map.Entry<K, PooledResources<V>> e : pool.asMap().entrySet()) {
-      stats.put(e.getKey(), e.getValue().drainStats());
+      stats.merge(e.getKey(), e.getValue().drainStats(), Stats::plus);
     }
     return stats;
+  }
+
+  private void cleanupAbandonedKeys()
+  {
+    final long now = clock.getAsLong();
+    final long next = nextAbandonedKeySweepMillis.get();
+    if (abandonedKeyTimeoutMillis <= 0
+        || now < next
+        || !nextAbandonedKeySweepMillis.compareAndSet(next, now + abandonedKeySweepIntervalMillis)) {
+      return;
+    }
+    if (now >= keepAbandonedKeyStatsUntilMillis) {
+      abandonedKeyStats.clear();
+    }
+    pool.asMap().forEach((key, holder) -> {
+      if (holder.retireIfAbandoned(abandonedKeyTimeoutMillis)) {
+        pool.asMap().remove(key, holder);
+        if (now < keepAbandonedKeyStatsUntilMillis) {
+          abandonedKeyStats.merge(key, holder.drainStats(), Stats::plus);
+        }
+      }
+    });
   }
 
   /**
@@ -102,65 +162,96 @@ public class ResourcePool<K, V> implements Closeable
       return null;
     }
 
-    final PooledResources<V> holder;
+    cleanupAbandonedKeys();
+    while (true) {
+      final PooledResources<V> holder = getResources(key);
+      if (holder == null) {
+        return null;
+      }
+      final V value = holder.get();
+      if (value == null) {
+        if (!holder.retired || Thread.currentThread().isInterrupted()) {
+          return null;
+        }
+        // Retired by cleanupAbandonedKeys() after we looked it up: start the key afresh.
+        pool.asMap().remove(key, holder);
+        continue;
+      }
+      holder.counters.taken.incrementAndGet();
+
+      return new ResourceContainer<>()
+      {
+        private final AtomicBoolean returned = new AtomicBoolean(false);
+
+        @Override
+        public V get()
+        {
+          Preconditions.checkState(!returned.get(), "Resource for key[%s] has been returned, cannot get().", key);
+          return value;
+        }
+
+        @Override
+        public void returnResource()
+        {
+          if (returned.getAndSet(true)) {
+            log.warn("Resource at key[%s] was returned multiple times?", key);
+          } else {
+            holder.counters.returned.incrementAndGet();
+            holder.repay(value);
+          }
+        }
+
+        @SuppressForbidden(reason = "Object#finalize")
+        @SuppressWarnings("removal")
+        @Override
+        protected void finalize() throws Throwable
+        {
+          if (!returned.get()) {
+            log.warn(
+                StringUtils.format(
+                    "Resource[%s] at key[%s] was not returned before Container was finalized, potential resource leak.",
+                    value,
+                    key
+                )
+            );
+            returnResource();
+          }
+          super.finalize();
+        }
+      };
+    }
+  }
+
+  // Existing keys skip the lock. The read lock keeps close() from sweeping while a key is being created.
+  @Nullable
+  private PooledResources<V> getResources(K key)
+  {
+    final PooledResources<V> existing = pool.getIfPresent(key);
+    if (existing != null) {
+      return existing;
+    }
+    cacheLock.readLock().lock();
     try {
-      holder = pool.get(key);
+      return closed.get() ? null : pool.get(key);
     }
     catch (ExecutionException e) {
       throw new RuntimeException(e);
     }
-    final V value = holder.get();
-    if (value == null) {
-      return null;
+    finally {
+      cacheLock.readLock().unlock();
     }
-    holder.counters.taken.incrementAndGet();
-
-    return new ResourceContainer<>()
-    {
-      private final AtomicBoolean returned = new AtomicBoolean(false);
-
-      @Override
-      public V get()
-      {
-        Preconditions.checkState(!returned.get(), "Resource for key[%s] has been returned, cannot get().", key);
-        return value;
-      }
-
-      @Override
-      public void returnResource()
-      {
-        if (returned.getAndSet(true)) {
-          log.warn("Resource at key[%s] was returned multiple times?", key);
-        } else {
-          holder.counters.returned.incrementAndGet();
-          holder.giveBack(value);
-        }
-      }
-
-      @SuppressForbidden(reason = "Object#finalize")
-      @SuppressWarnings("removal")
-      @Override
-      protected void finalize() throws Throwable
-      {
-        if (!returned.get()) {
-          log.warn(
-              StringUtils.format(
-                  "Resource[%s] at key[%s] was not returned before Container was finalized, potential resource leak.",
-                  value,
-                  key
-              )
-          );
-          returnResource();
-        }
-        super.finalize();
-      }
-    };
   }
 
   @Override
   public void close()
   {
-    closed.set(true);
+    cacheLock.writeLock().lock();
+    try {
+      closed.set(true);
+    }
+    finally {
+      cacheLock.writeLock().unlock();
+    }
     final ConcurrentMap<K, PooledResources<V>> mapView = pool.asMap();
     Closer closer = Closer.create();
     for (Iterator<Map.Entry<K, PooledResources<V>>> iterator =
@@ -199,6 +290,19 @@ public class ResourcePool<K, V> implements Closeable
       int idle
   )
   {
+    private Stats plus(Stats other)
+    {
+      return new Stats(
+          opened + other.opened,
+          closed + other.closed,
+          errored + other.errored,
+          timedOut + other.timedOut,
+          taken + other.taken,
+          returned + other.returned,
+          used + other.used,
+          idle + other.idle
+      );
+    }
   }
 
   /**
@@ -300,14 +404,16 @@ public class ResourcePool<K, V> implements Closeable
           ResourcePoolConfig config,
           K key,
           ResourceFactory<K, V> factory,
-          boolean eagerInitialization
+          boolean eagerInitialization,
+          LongSupplier clock
       )
       {
         final AdaptiveResourceHolderPerKey<K, V> resources = new AdaptiveResourceHolderPerKey<>(
             config.getMaxPerKey(),
             config.getUnusedConnectionTimeoutMillis(),
             key,
-            factory
+            factory,
+            clock
         );
         if (eagerInitialization) {
           resources.preload();
@@ -327,7 +433,8 @@ public class ResourcePool<K, V> implements Closeable
           ResourcePoolConfig config,
           K key,
           ResourceFactory<K, V> factory,
-          boolean eagerInitialization
+          boolean eagerInitialization,
+          LongSupplier clock
       )
       {
         if (eagerInitialization) {
@@ -335,14 +442,16 @@ public class ResourcePool<K, V> implements Closeable
               config.getMaxPerKey(),
               config.getUnusedConnectionTimeoutMillis(),
               key,
-              factory
+              factory,
+              clock
           );
         }
         return new LazyCreationResourceHolder<>(
             config.getMaxPerKey(),
             config.getUnusedConnectionTimeoutMillis(),
             key,
-            factory
+            factory,
+            clock
         );
       }
     };
@@ -351,7 +460,8 @@ public class ResourcePool<K, V> implements Closeable
         ResourcePoolConfig config,
         K key,
         ResourceFactory<K, V> factory,
-        boolean eagerInitialization
+        boolean eagerInitialization,
+        LongSupplier clock
     );
 
     @JsonValue
@@ -374,6 +484,28 @@ public class ResourcePool<K, V> implements Closeable
   private abstract static class PooledResources<V> implements Closeable
   {
     final Counters counters = new Counters();
+    private final LongSupplier clock;
+    private volatile long lastUsedMillis;
+    volatile boolean retired = false;
+
+    PooledResources(LongSupplier clock)
+    {
+      this.clock = clock;
+      this.lastUsedMillis = clock.getAsLong();
+    }
+
+    final void repay(V object)
+    {
+      lastUsedMillis = clock.getAsLong();
+      giveBack(object);
+    }
+
+    final boolean retireIfAbandoned(long abandonedKeyTimeoutMillis)
+    {
+      return clock.getAsLong() - lastUsedMillis >= abandonedKeyTimeoutMillis && retireIfUnused();
+    }
+
+    abstract boolean retireIfUnused();
 
     /**
      * Takes a resource, blocking until one is free. Null if closed or interrupted.
@@ -416,10 +548,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        LongSupplier clock
     )
     {
-      super(maxSize, unusedResourceTimeoutMillis, key, factory);
+      super(maxSize, unusedResourceTimeoutMillis, key, factory, clock);
       // Eagerly Instantiate
       for (int i = 0; i < maxSize; i++) {
         resourceHolderList.add(
@@ -441,10 +574,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        LongSupplier clock
     )
     {
-      super(maxSize, unusedResourceTimeoutMillis, key, factory);
+      super(maxSize, unusedResourceTimeoutMillis, key, factory, clock);
     }
   }
 
@@ -464,9 +598,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        LongSupplier clock
     )
     {
+      super(clock);
       this.maxSize = maxSize;
       this.key = key;
       this.factory = new CountingResourceFactory<>(factory, counters);
@@ -498,7 +634,9 @@ public class ResourcePool<K, V> implements Closeable
         }
 
         if (closed) {
-          log.info(StringUtils.format("get() called even though I'm closed. key[%s]", key));
+          if (!retired) {
+            log.info(StringUtils.format("get() called even though I'm closed. key[%s]", key));
+          }
           return null;
         } else if (numLentResources < maxSize) {
           // Attempt to take an existing resource or create one if list is empty, and increment numLentResources
@@ -591,6 +729,17 @@ public class ResourcePool<K, V> implements Closeable
     }
 
     @Override
+    synchronized boolean retireIfUnused()
+    {
+      if (closed || numLentResources > 0) {
+        return false;
+      }
+      retired = true;
+      close();
+      return true;
+    }
+
+    @Override
     synchronized int getIdleCount()
     {
       return resourceHolderList.size();
@@ -606,7 +755,14 @@ public class ResourcePool<K, V> implements Closeable
     {
       synchronized (this) {
         closed = true;
-        resourceHolderList.forEach(v -> factory.close(v.getResource()));
+        for (ResourceHolder<V> holder : resourceHolderList) {
+          try {
+            factory.close(holder.getResource());
+          }
+          catch (Exception e) {
+            log.warn(e, "Failed to close resource at key[%s]", key);
+          }
+        }
         resourceHolderList.clear();
         this.notifyAll();
       }
@@ -631,9 +787,11 @@ public class ResourcePool<K, V> implements Closeable
         int maxSize,
         long unusedResourceTimeoutMillis,
         K key,
-        ResourceFactory<K, V> factory
+        ResourceFactory<K, V> factory,
+        LongSupplier clock
     )
     {
+      super(clock);
       this.maxSize = maxSize;
       this.key = key;
       this.factory = new CountingResourceFactory<>(factory, counters);
@@ -716,10 +874,25 @@ public class ResourcePool<K, V> implements Closeable
         permits.release();
       }
 
-      if (closed.get()) {
+      if (closed.get() && !retired) {
         // close() may have drained the idle resources before this one was parked.
         closeIdleResources();
       }
+    }
+
+    @Override
+    boolean retireIfUnused()
+    {
+      if (closed.get() || !permits.tryAcquire(maxSize)) {
+        return false;
+      }
+      retired = true;
+      if (!closed.compareAndSet(false, true)) {
+        return false;
+      }
+      closeIdleResources();
+      permits.release(Integer.MAX_VALUE / 2);
+      return true;
     }
 
     @Override
@@ -742,7 +915,9 @@ public class ResourcePool<K, V> implements Closeable
       }
 
       if (closed.get()) {
-        log.info("get() called even though I'm closed. key[%s]", key);
+        if (!retired) {
+          log.info("get() called even though I'm closed. key[%s]", key);
+        }
         permits.release();
         return false;
       }
