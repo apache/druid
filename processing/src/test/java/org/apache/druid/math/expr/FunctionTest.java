@@ -375,6 +375,11 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertExpr("array_offset_of([1, 2, 3], 3)", 2L);
     assertExpr("array_offset_of([1, 2, 3], 4)", null);
     assertExpr("array_offset_of(a, 'baz')", 2L);
+    assertExpr("array_offset_of([1.0, 2.0, 3.0], 2)", 1L);
+    assertExpr("array_offset_of([1, 2, 3], 2.0)", 1L);
+    assertExpr("array_offset_of([1, 2, 3], 2.5)", null);
+    assertExpr("array_offset_of(['1', '2', '3'], 2)", 1L);
+    assertExpr("array_offset_of(b, '3')", 2L);
   }
 
   @Test
@@ -383,6 +388,11 @@ public class FunctionTest extends InitializedNullHandlingTest
     assertExpr("array_ordinal_of([1, 2, 3], 3)", 3L);
     assertExpr("array_ordinal_of([1, 2, 3], 4)", null);
     assertExpr("array_ordinal_of(a, 'baz')", 3L);
+    assertExpr("array_ordinal_of([1.0, 2.0, 3.0], 2)", 2L);
+    assertExpr("array_ordinal_of([1, 2, 3], 2.0)", 2L);
+    assertExpr("array_ordinal_of([1, 2, 3], 2.5)", null);
+    assertExpr("array_ordinal_of(['1', '2', '3'], 2)", 2L);
+    assertExpr("array_ordinal_of(b, '3')", 3L);
   }
 
   @Test

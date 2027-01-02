@@ -3744,9 +3744,14 @@ public interface Function extends NamedFunction
         case STRING:
         case LONG:
         case DOUBLE:
+          // compare as the array element type, so that 2 matches 2.0 in a DOUBLE array, like scalar_in_array does
+          final ExprEval<?> valueToMatch = ExprEval.castForEqualityComparison(scalarExpr, arrayExpr.elementType());
+          if (valueToMatch == null) {
+            return ExprEval.ofLong(null);
+          }
           int index = -1;
           for (int i = 0; i < array.length; i++) {
-            if (Objects.equals(array[i], scalarExpr.value())) {
+            if (Objects.equals(array[i], valueToMatch.value())) {
               index = i;
               break;
             }
@@ -3784,9 +3789,14 @@ public interface Function extends NamedFunction
         case STRING:
         case LONG:
         case DOUBLE:
+          // compare as the array element type, so that 2 matches 2.0 in a DOUBLE array, like scalar_in_array does
+          final ExprEval<?> valueToMatch = ExprEval.castForEqualityComparison(scalarExpr, arrayExpr.elementType());
+          if (valueToMatch == null) {
+            return ExprEval.ofLong(null);
+          }
           int index = -1;
           for (int i = 0; i < array.length; i++) {
-            if (Objects.equals(array[i], scalarExpr.value())) {
+            if (Objects.equals(array[i], valueToMatch.value())) {
               index = i;
               break;
             }
