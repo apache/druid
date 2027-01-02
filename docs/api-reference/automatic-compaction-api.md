@@ -37,6 +37,8 @@ Instead of the automatic compaction API, you can use the supervisor API to submi
 
 In this topic, `http://ROUTER_IP:ROUTER_PORT` is a placeholder for your Router service address and port. Replace it with the information for your deployment. For example, use `http://localhost:8888` for quickstart deployments.
 
+For inline compaction configurations, the top-level `maxRowsPerSegment` property and `tuningConfig.maxTotalRows` are deprecated and will be removed in a future release. Use `tuningConfig.partitionsSpec` instead. See [Configure row limits](../data-management/automatic-compaction.md#configure-row-limits) for migration details.
+
 ## Manage automatic compaction
 
 ### Create or update automatic compaction configuration
