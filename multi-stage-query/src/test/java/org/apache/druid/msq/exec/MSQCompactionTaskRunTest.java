@@ -119,6 +119,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.stream.Collectors;
@@ -136,6 +137,7 @@ import static org.mockito.Mockito.when;
 public class MSQCompactionTaskRunTest extends CompactionTaskRunBase
 {
   private final ConcurrentHashMap<String, TaskActionClient> taskActionClients = new ConcurrentHashMap<>();
+  private final List<MSQTestControllerContext> controllerContexts = new CopyOnWriteArrayList<>();
   private Injector injector;
 
   public static class MsqConfigurations implements ConfigurationProvider
@@ -242,7 +244,7 @@ public class MSQCompactionTaskRunTest extends CompactionTaskRunBase
                                            TaskToolbox unused
                                        )
                                        {
-                                         return new MSQTestControllerContext(
+                                         final MSQTestControllerContext context = new MSQTestControllerContext(
                                              cTask.getId(),
                                              objectMapper,
                                              injector,
@@ -253,8 +255,16 @@ public class MSQCompactionTaskRunTest extends CompactionTaskRunBase
                                              new StubServiceEmitter(),
                                              coordinatorClient
                                          );
+                                         controllerContexts.add(context);
+                                         return context;
                                        }
                                      })));
+  }
+
+  @Override
+  protected void tearDownRunner()
+  {
+    controllerContexts.forEach(MSQTestControllerContext::close);
   }
 
   protected MSQCompactionRunner getMSQCompactionRunner()
