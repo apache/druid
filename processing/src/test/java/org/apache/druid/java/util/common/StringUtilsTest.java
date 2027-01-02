@@ -304,6 +304,10 @@ public class StringUtilsTest
   @Test
   public void testChop()
   {
+    Assertions.assertEquals("", StringUtils.chop("", 1024));
+    Assertions.assertEquals("東京", StringUtils.chop("東京", 1024));
+    Assertions.assertEquals("🙂", StringUtils.chop("🙂", 1024));
+    Assertions.assertEquals("a?b", StringUtils.chop("a\uD800b", 1024));
     Assertions.assertEquals("foo", StringUtils.chop("foo", 5));
     Assertions.assertEquals("fo", StringUtils.chop("foo", 2));
     Assertions.assertEquals("", StringUtils.chop("foo", 0));
